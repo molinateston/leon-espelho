@@ -1,0 +1,40 @@
+{
+  "artifacts": {
+    "base": {
+      "bytes": 89938,
+      "file": "leon-base-curated.tar.gz",
+      "licensed": true,
+      "sha256": "370a4615926c1c12ca96c87aa7aeeecb29b6d5bca10d16f7a27ae77e45b23a30",
+      "url": "/download-codex"
+    },
+    "bundle": {
+      "bytes": 575834,
+      "file": "leon-codex-appserver-v2.tar.gz",
+      "licensed": false,
+      "sha256": "20b3bcacd6c491a898bd20861b53c33212c01a3ac63d694b089ff6c59e64d1e9",
+      "url": "/leon-codex-appserver-v2.tar.gz"
+    },
+    "skills": {
+      "bytes": 26608079,
+      "file": "leon-skills-codex-minimal.tar.gz",
+      "licensed": false,
+      "sha256": "e7e6ac8cc099af2670a51a58b850b99ec6de3d531aa8232451c4d58e6ac17d76",
+      "url": "/leon-skills-codex-minimal.tar.gz"
+    },
+    "updater": {
+      "bytes": 311463,
+      "file": "update-pago-codex.sh",
+      "licensed": false,
+      "sha256": "3cfa707062c3ba3480bc6a77db19f69fe54613c0b4e9c5fa571f7f055b2c4c65",
+      "url": "/update-pago-codex.sh"
+    }
+  },
+  "channel": "stable",
+  "codexCliVersion": "0.163.0",
+  "keyFingerprint": "eb70521f5e4dd9bb1cd11e6ceb0b2bddd65596558322908a2d04fd3dec5cbe08",
+  "kind": "leon-codex-release",
+  "minVersion": "2.0.0",
+  "nodeVersion": "22.22.0",
+  "schema": 2,
+  "version": "2.7.29"
+}
