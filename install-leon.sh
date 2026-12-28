@@ -2708,7 +2708,7 @@ PrivateDevices=true
 CapabilityBoundingSet=
 AmbientCapabilities=
 SystemCallArchitectures=native
-TasksMax=512
+TasksMax=4096
 MemoryHigh=infinity
 MemoryMax=90%
 MemorySwapMax=1G
@@ -4069,14 +4069,23 @@ PY
   # Redes de seguranca no cron JA na instalacao. Antes elas so entravam a partir
   # do segundo update, entao o cliente recem-instalado ficava sem nenhuma: se o
   # primeiro /atualiza morresse, ninguem restaurava e ninguem avisava.
+  # 2.7.30: leitura que falha nunca vira "crontab vazio": sem ler, nao grava, senao as tarefas do dono somem.
+  le_crontab() {  # poe em CRONTAB_ATUAL (vazio = a casa nao tem crontab); 1 = nao deu para ler
+    local e
+    CRONTAB_ATUAL="$(crontab -l 2>/dev/null)" && return 0
+    CRONTAB_ATUAL=""
+    ! e="$(LC_ALL=C crontab -l 2>&1 >/dev/null)" || return 1
+    case "$e" in *"no crontab for"*|*"can't open '$(id -un)': No such file or directory"*) return 0 ;; *) return 1 ;; esac   # a segunda e a do busybox
+  }
   agendar_rede() {  # $1 = script, $2 = periodicidade
     local alvo="$1" quando="$2" cur
     [ -f "$alvo" ] || return 0
     command -v crontab >/dev/null 2>&1 || return 0
-    cur="$(crontab -l 2>/dev/null || true)"
+    le_crontab || { echo "   (aviso) nao consegui ler as tarefas agendadas; ${alvo##*/} fica para o proximo /atualiza." >&2; return 0; }
+    cur="$CRONTAB_ATUAL"
     printf %s "$cur" | grep -qF "$alvo" && return 0
     { [ -n "$cur" ] && printf '%s\n' "$cur"; printf '%s %s >/dev/null 2>&1\n' "$quando" "$alvo"; } \
-      | crontab - 2>/dev/null || true
+      | crontab - 2>/dev/null || echo "   (aviso) nao consegui gravar as tarefas agendadas; ${alvo##*/} fica para o proximo /atualiza." >&2
   }
   agendar_rede "$INSTALL_DIR/scripts/update-guard.sh"   "*/5 * * * *"
   agendar_rede "$INSTALL_DIR/scripts/update-verdict.sh" "* * * * *"
@@ -4158,6 +4167,11 @@ PY
        || { [ -f "$FU_KEY" ] && chmod 600 "$FU_KEY" 2>/dev/null && GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$FU_SSH" git clone -q --depth 1 git@github.com:molinateston/soft.git "$FU_TMP/r" 2>/dev/null; }; }; then
       FU_SRC="$FU_TMP/r"; [ -d "$FU_TMP/r/skills" ] && FU_SRC="$FU_TMP/r/skills"
       [ -n "$FU_ORIGEM" ] && FU_SRC="$FU_TMP/r/leon-skills"
+      # 2.7.30: o pacote traz os caminhos como marcador; o /atualiza e o install-codex.sh ja trocam. Escreve no mesmo arquivo: o modo fica.
+      { grep -rlZ '@@LEON_' "$FU_SRC" 2>/dev/null || true; } | xargs -0r python3 -I -c 'import sys
+for p in sys.argv[3:]:
+    b=open(p,"rb").read().replace(b"@@LEON_SKILLS_DIR@@",sys.argv[1].encode()).replace(b"@@LEON_WORK_AREA@@",sys.argv[2].encode()); open(p,"wb").write(b)' "$SKILLS_DIR" "$LEON_WORK_AREA" \
+        || echo "   (aviso) nao consegui por os caminhos desta casa em algumas habilidades; o proximo /atualiza poe." >&2
       if [ -n "$(find "$FU_SRC" -mindepth 2 -name 'SKILL.md' -print -quit 2>/dev/null)" ]; then
         mkdir -p "$SKILLS_DIR"
         # 24/09 (rodada 2): o tar escreve POR CIMA. Skill do produto que o dono editou (ou o
@@ -4179,10 +4193,12 @@ PY
               && { printf 'LEON_CENTRAL=%q\nEMAIL=%q\nLEON_SKILLS_DIR=%q\n' "$CENTRAL" "$EMAIL" "$SKILLS_DIR" > "$HOME/.leon-acesso/config"; } \
               && chmod 600 "$HOME/.leon-acesso/config" || echo "   (aviso) nao gravei o puxador de habilidades em ~/.leon-acesso."
             # A casa de acesso puxa sozinha a skill dada ou tirada pelo dono: uma vez por hora.
-            if [ -x "$HOME/.leon-acesso/puxa-skills.sh" ] && command -v crontab >/dev/null 2>&1 \
-               && ! crontab -l 2>/dev/null | grep -qF ".leon-acesso/puxa-skills.sh"; then
-              { crontab -l 2>/dev/null; printf '%s\n' "37 * * * * $HOME/.leon-acesso/puxa-skills.sh --sincroniza >/dev/null 2>&1"; } \
-                | crontab - 2>/dev/null || echo "   (aviso) nao agendei a sincronizacao das habilidades."
+            if [ -x "$HOME/.leon-acesso/puxa-skills.sh" ] && command -v crontab >/dev/null 2>&1; then
+              if ! le_crontab; then echo "   (aviso) nao consegui ler as tarefas agendadas; nao agendei a sincronizacao das habilidades."
+              elif ! grep -qF ".leon-acesso/puxa-skills.sh" <<< "$CRONTAB_ATUAL"; then
+                { [ -z "$CRONTAB_ATUAL" ] || printf '%s\n' "$CRONTAB_ATUAL"; printf '%s\n' "37 * * * * $HOME/.leon-acesso/puxa-skills.sh --sincroniza >/dev/null 2>&1"; } \
+                  | crontab - 2>/dev/null || echo "   (aviso) nao agendei a sincronizacao das habilidades."
+              fi
             fi
             echo "   habilidades do teu pacote instaladas da central ($(find "$FU_SRC" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ') no total, conferidas pelo catalogo assinado)."
           elif [ "$FU_ORIGEM" = central ]; then

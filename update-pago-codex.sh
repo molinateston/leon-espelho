@@ -2468,6 +2468,8 @@ leon2_sintaxe_ok() {  # leon2_sintaxe_ok <runtime>
   LEON2_SINTAXE_FALHOU=""
   "$NODE_BIN" --check "$1/leon2/leon.cjs" >/dev/null 2>&1 || { LEON2_SINTAXE_FALHOU="leon2/leon.cjs (saida $?)"; return 1; }
   for f in "$1"/leon2/lib/*.cjs "$1"/leon2/bin/*; do
+    # 23/12: o que o dono pos em leon2/bin (o rtk de uma casa) atravessa a troca e nao e nosso: sem node na 1a linha, nao se confere
+    case "$f" in "$1"/leon2/lib/*|*/leon-*|*/migra-*) ;; *) head -c 80 -- "$f" 2>/dev/null | head -n 1 | grep -aq '^#!.*node' || continue ;; esac
     [ -f "$f" ] || { LEON2_SINTAXE_FALHOU="${f#"$1"/} (nao e arquivo)"; return 1; }
     "$NODE_BIN" --check "$f" >/dev/null 2>&1 || { LEON2_SINTAXE_FALHOU="${f#"$1"/} (saida $?)"; return 1; }
   done
@@ -2960,25 +2962,28 @@ node_da_tx() {
   printf '%s' "$n"
 }
 
-remove_finalize_cron() {
-  local marker="$1" current filtered
-  command -v "$CRONTAB_BIN" >/dev/null 2>&1 || return 0
-  current="$($CRONTAB_BIN -l 2>/dev/null || true)"
-  filtered="$(printf '%s\n' "$current" | grep -vF "$marker" || true)"
-  printf '%s\n' "$filtered" | "$CRONTAB_BIN" - >/dev/null 2>&1 || true
+# CRONTAB (2.7.30): uma leitura que falha nunca vira "crontab vazio". Quem nao conseguiu ler nao grava nada, e toda saida tira so a nossa
+# linha: repor a copia de antes apagaria o que o dono acrescentou no meio.
+le_crontab() {  # poe em CRONTAB_ATUAL (vazio = a casa nao tem crontab); 1 = nao deu para ler
+  local e
+  CRONTAB_ATUAL="$("$CRONTAB_BIN" -l 2>/dev/null)" && return 0
+  CRONTAB_ATUAL=""
+  ! e="$(LC_ALL=C "$CRONTAB_BIN" -l 2>&1 >/dev/null)" || return 1
+  case "$e" in *"no crontab for"*|*"can't open '$(id -un)': No such file or directory"*) return 0 ;; *) return 1 ;; esac   # a segunda e a do busybox
 }
-
-restore_crontab_from_tx() {
-  local tx="$1" had
-  [ -f "$tx/had-crontab" ] || return 0
-  had="$(tx_read "$tx" had-crontab)"
-  if [ "$had" = "1" ] && [ -f "$tx/crontab.backup" ]; then
-    "$CRONTAB_BIN" "$tx/crontab.backup" >/dev/null 2>&1
-  elif [ "$had" = "0" ]; then
-    "$CRONTAB_BIN" -r >/dev/null 2>&1 || true
+remove_finalize_cron() {  # <tx>; o que falhar fica anotado e o proximo tique do finalizador tenta de novo, porque a linha continua la
+  local marca resto erro=""
+  marca="$(tx_read "$1" cron-marker)"
+  [ -n "$marca" ] && command -v "$CRONTAB_BIN" >/dev/null 2>&1 || return 0
+  if ! le_crontab; then erro="nao consegui ler o crontab"
   else
-    return 1
+    case "$CRONTAB_ATUAL" in *"$marca"*) ;; *) return 0 ;; esac
+    resto="$(printf '%s\n' "$CRONTAB_ATUAL" | grep -vF -- "$marca" || true)"
+    if [ -n "$resto" ]; then printf '%s\n' "$resto" | "$CRONTAB_BIN" - >/dev/null 2>&1 || erro="nao consegui gravar o crontab"
+    else "$CRONTAB_BIN" -r >/dev/null 2>&1 || erro="nao consegui gravar o crontab"; fi
   fi
+  [ -z "$erro" ] || [ -e "$1/crontab-erro" ] || { printf '%s [crontab] %s; a linha do finalizador ficou e sera tirada na proxima tentativa.\n' "$(date '+%F %T')" "$erro" \
+    | tee -- "$1/crontab-erro" >> "$(tx_read "$1" live-path)/upgrade.log"; } 2>/dev/null || true
 }
 
 # VOLTA (23/09, desenho estrutural): o config.toml volta BYTE A BYTE do backup, e so quando
@@ -3014,6 +3019,17 @@ guarda_env_pos_atualiza() {  # guarda_env_pos_atualiza <runtime restaurado> <run
   [ -f "$saiu/.env" ] && [ ! -L "$saiu/.env" ] || return 0
   if [ -f "$live/.env" ] && cmp -s -- "$saiu/.env" "$live/.env"; then return 0; fi
   install -m 0600 -- "$saiu/.env" "$live/.env.pos-atualiza-$txid" 2>/dev/null || true
+}
+
+# 2.7.30: em casa legada o processo antigo segue vivo e grava sessions.json/topics.json pelo NOME da pasta; depois do segundo rename isso cai
+# na pasta que a volta tira de cena. Sha diferente do que a troca pos ali = alguem gravou depois, e o que ele grava e o mapa inteiro.
+traz_conversas() {  # <runtime que volta, antes do rename> <runtime que saiu> <tx>
+  local a
+  for a in sessions topics; do
+    [ -f "$3/$a-da-troca" ] && [ -f "$2/$a.json" ] && [ "$(sha256sum < "$2/$a.json")" != "$(cat "$3/$a-da-troca")" ] || continue
+    [ ! -f "$1/$a.json" ] || [ -e "$3/$a-antes-da-volta.json" ] || cp -p -- "$1/$a.json" "$3/$a-antes-da-volta.json" 2>/dev/null || true
+    safe_copy_state_file "$2/$a.json" "$1/$a.json" "$a" || true   # nunca segura a volta: o original fica na pasta que saiu
+  done
 }
 
 # 24/10 (2.7.16): na escolha salva do /modelo (BRAIN_DIR/modelo-escolhido.json) o gpt-6.1-sol pede o Codex 0.160 ou mais; abaixo dele
@@ -3276,12 +3292,36 @@ if [ "${LEON_TEST_SKILLS_HELPERS_ONLY:-0}" = "1" ]; then
   exit $?
 fi
 
-rollback_transaction() {
-  local tx="$1" live backup failed marker thread chat aviso
+servico_de_pe() {
+  service_read is-active "$SERVICE" >/dev/null 2>&1 && sleep "${LEON_HEALTH_STABLE_SLEEP:-3}" && service_read is-active "$SERVICE" >/dev/null 2>&1
+}
+# Fim das duas voltas: a casa ja e a de antes. A nossa linha so sai com o servico no ar: enquanto existir 'partidas', o finalizador repete
+# so a partida, uma por minuto, sem refazer a volta (insiste_depois_da_volta).
+fecha_volta() {  # <tx>, depois do restore_service_state
+  [ "$(tx_read "$1" was-active)" != 1 ] || echo 0 > "$1/partidas" || rm -f -- "$1/partidas"
+  printf 'rolled-back\n' > "$1/status"
+  VOLTA_DE_PE=1
+  if servico_de_pe; then rm -f -- "$1/partidas"; else VOLTA_DE_PE=0; fi   # so diz que esta no ar o que foi conferido
+  [ -e "$1/partidas" ] || remove_finalize_cron "$1"
+}
+insiste_depois_da_volta() {  # <tx> <casa> <topico> <chat>: um aviso quando sobe ou quando desiste, nenhum no meio
+  local n aviso motivo
+  n="$(cat "$1/partidas")"; case "$n" in ''|*[!0-9]*) n=60 ;; esac
+  if servico_de_pe || { [ "$n" -lt 60 ] && service_write start "$SERVICE" >/dev/null 2>&1 && servico_de_pe; }; then
+    aviso="✅ O LEON voltou ao ar, na versão anterior."; motivo="depois da volta, o servico subiu na versao anterior (tentativas: $n)"
+  elif [ "$n" -lt 60 ] && { echo $((n + 1)) > "$1/partidas"; } 2>/dev/null; then return 0
+  else aviso="⚠️ Tentei várias vezes e o serviço do LEON não subiu. Avise o suporte."; motivo="depois da volta, o servico nao subiu (tentativas: $n); parei de tentar"; fi
+  rm -f -- "$1/partidas" || return 0   # disco so de leitura: sem isto o aviso sairia a cada minuto
+  remove_finalize_cron "$1"
+  notify_from_runtime "$2" "$aviso" "$3" "$4"
+  report_diagnostico_from_tx "$1" erro "$motivo"
+}
+
+rollback_transaction() {  # <tx> [frase ao dono quando a casa volta ao ar]
+  local tx="$1" live backup failed thread chat aviso
   live="$(tx_read "$tx" live-path)"
   backup="$(tx_read "$tx" backup-path)"
   failed="$(tx_read "$tx" failed-path)"
-  marker="$(tx_read "$tx" cron-marker)"
   thread="$(tx_read "$tx" thread-id)"
   chat="$(tx_read "$tx" chat-id)"
   service_write stop "$SERVICE" >/dev/null 2>&1 || true
@@ -3291,6 +3331,7 @@ rollback_transaction() {
       [ ! -e "$failed" ] || failed="${failed}-$(date -u +%s)"
       mv -- "$live" "$failed" || return 1
     fi
+    traz_conversas "$backup" "$failed" "$tx"
     mv -- "$backup" "$live" || return 1
     guarda_env_pos_atualiza "$live" "$failed" "$tx"
   fi
@@ -3298,31 +3339,29 @@ rollback_transaction() {
   restore_config_from_tx "$tx" || return 1
   restore_unit_from_tx "$tx" || return 1
   restore_service_state "$tx"
-  restore_crontab_from_tx "$tx" || return 1   # depois da partida: ela pode demorar, e morrer nela sem a nossa linha no cron deixaria a volta sem dono
-  printf 'rolled-back\n' > "$tx/status"
-  remove_finalize_cron "$marker"
-  VOLTA_DE_PE=1
-  service_read is-active "$SERVICE" >/dev/null 2>&1 && sleep "${LEON_HEALTH_STABLE_SLEEP:-3}" && service_read is-active "$SERVICE" >/dev/null 2>&1 || VOLTA_DE_PE=0   # so diz que esta no ar o que foi conferido
-  if [ "$VOLTA_DE_PE" = 1 ]; then aviso="⚠️ A versão nova não passou no teste depois do reinício. Restaurei a versão anterior e o LEON voltou ao ar."
-  else aviso="⚠️ A atualização não terminou. Voltei para a versão anterior, mas o serviço do LEON não subiu. Avise o suporte."; fi
+  fecha_volta "$tx"
+  if [ "$VOLTA_DE_PE" = 1 ]; then aviso="${2:-⚠️ A versão nova não passou no teste depois do reinício. Restaurei a versão anterior e o LEON voltou ao ar.}"
+  elif [ ! -e "$tx/partidas" ]; then aviso="⚠️ A atualização não terminou. Voltei para a versão anterior, mas o serviço do LEON não subiu. Avise o suporte."
+  else aviso="⚠️ A atualização não terminou. Voltei para a versão anterior, mas o serviço do LEON ainda não subiu. Vou tentar de novo a cada minuto, por até uma hora, e te aviso."; fi
   notify_from_runtime "$live" "$aviso" "$thread" "$chat"
+  rm -f -- "$live/.update-pending.json"   # o dono ja sabe: o vigia nao precisa dizer que ela "nao chegou a acontecer"
 }
 
 # Antes do restart o processo antigo ainda esta atendendo. Esse rollback nao
 # chama systemctl, pois parar a unit também mataria o próprio atualizador.
 rollback_inline() {
-  local tx="$1" live backup failed marker
+  local tx="$1" live backup failed
   [ "$(cat "$tx/status" 2>/dev/null)" != rolled-back ] || return 0   # rollback_transaction ja terminou: nada a refazer
   live="$(tx_read "$tx" live-path)"
   backup="$(tx_read "$tx" backup-path)"
   failed="$(tx_read "$tx" failed-path)"
-  marker="$(tx_read "$tx" cron-marker)"
   restore_node_from_tx "$tx" || return 1
   if [ -d "$backup" ]; then
     if [ -e "$live" ]; then
       [ ! -e "$failed" ] || failed="${failed}-$(date -u +%s)"
       mv -- "$live" "$failed" || return 1
     fi
+    traz_conversas "$backup" "$failed" "$tx"
     mv -- "$backup" "$live" || return 1
     guarda_env_pos_atualiza "$live" "$failed" "$tx"
   fi
@@ -3330,9 +3369,7 @@ rollback_inline() {
   restore_config_from_tx "$tx" || return 1
   restore_unit_from_tx "$tx" || return 1
   restore_service_state "$tx"   # 24/10: depois de um reinicio recusado o servico pode estar parado; antes dele, start e no-op
-  restore_crontab_from_tx "$tx" || return 1   # depois da partida, como na outra volta
-  printf 'rolled-back\n' > "$tx/status"
-  remove_finalize_cron "$marker"
+  fecha_volta "$tx"
 }
 
 telegram_smoke() {
@@ -3532,7 +3569,7 @@ report_version_from_tx() {
   # com a VPS do dono fora, o finalizador segue na hora e o relato morre sozinho.
   ( curl -fsS --connect-timeout 5 --max-time 10 -X POST "$central/versao-report" \
       -H 'Content-Type: application/json' \
-      -d "{\"email\":\"$email\",\"versao\":\"$ver\"}" >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+      -d "{\"email\":\"$email\",\"versao\":\"$ver\"}" >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 9>&- &
   return 0
 }
 
@@ -3559,7 +3596,7 @@ report_diagnostico_from_tx() {
   ( curl -fsS --connect-timeout 5 --max-time 10 -X POST "$central/diagnostico" \
     -H 'Content-Type: application/json' \
     -d "{\"email\":\"$(json_escape "$email")\",\"machine_id\":\"$(json_escape "$machine_id")\",\"versao\":\"$(json_escape "$versao")\",\"evento\":\"$evento\",\"resultado\":\"$(json_escape "$resultado")\",\"motivo\":\"$(json_escape "$motivo")\",\"em\":$(date +%s)000}" \
-    >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 &
+    >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 9>&- &
   return 0
 }
 
@@ -3690,23 +3727,27 @@ ledger_resync() {
 espera_limite_de_partidas() {
   [ "$(service_read show -p Result --value "$SERVICE" 2>/dev/null)" = start-limit-hit ] || return 1
   say "   o systemd recusou a partida por excesso de tentativas; espero a janela passar e tento de novo."
-  date +%s > "$TX_DIR/restart-at" 2>/dev/null || true
+  marca_reinicio || true   # a primeira marca ja existe e continua valendo
   insiste_na_partida "$TX_DIR"
 }
-# Poe o runtime novo no ar. 0 = servico de pe; diferente de 0 = quem chama restaura.
+# Sem a marca do reinicio a prova de saude aceita o sinal do processo antigo, e o finalizador le "morreu antes de reiniciar".
+marca_reinicio() {
+  { date +%s > "$TX_DIR/.restart-at" && [ -s "$TX_DIR/.restart-at" ] && mv -fT -- "$TX_DIR/.restart-at" "$TX_DIR/restart-at"; } 2>/dev/null
+}
+# Poe o runtime novo no ar. 0 = servico de pe; 3 = a marca nao gravou e nada subiu (volta inline); outro = quem chama restaura.
 subir_runtime_novo() {
   if [ "${LEDGER_MIGRA:-0}" = 1 ] && ! dentro_do_cgroup_do_servico; then
     if service_write stop "$SERVICE" && ledger_espera_parado; then
       say "   serviço parado; levando as conversas para o runtime novo antes de subir."
       ledger_resync parado || return 2
-      date +%s > "$TX_DIR/restart-at" 2>/dev/null || true
+      marca_reinicio || return 3
       service_write start "$SERVICE" || espera_limite_de_partidas || return 1
       return 0
     fi
     say "   não consegui parar o serviço para copiar as conversas; sigo pelo reinício."
   fi
   ledger_resync quente || return 2
-  date +%s > "$TX_DIR/restart-at" 2>/dev/null || true
+  marca_reinicio || return 3
   service_write restart "$SERVICE" || espera_limite_de_partidas || return 1
   return 0
 }
@@ -3725,6 +3766,7 @@ finalize_lock_acquire() {
   mkdir -- "$dir" 2>/dev/null && return 0
   age="$(finalize_lock_age "$dir" 2>/dev/null || true)"
   case "$age" in
+    -*) age="${age#-}" ;;   # data no futuro: o relogio voltou; longe dela tambem e orfa
     ''|*[!0-9]*) return 1 ;;
   esac
   [ "$age" -ge "$LEON_FINALIZE_LOCK_TTL" ] || return 1
@@ -3738,21 +3780,75 @@ finalize_lock_release() {
   [ -z "${1:-}" ] || rmdir -- "$1" 2>/dev/null || true
 }
 
+# ---- TRAVA UNICA DA CASA (2.7.30) -------------------------------------------
+# flock do kernel na pasta das transacoes: um atualizador, finalizador ou volta por vez. O kernel solta quando o processo morre, entao
+# idade e PID nao decidem nada. Descritor 9 fixo: o que fica vivo depois de nos nasce com 9>&- (o servico nasce do systemd, sem ele).
+# O .finalize-lock continua: segura o reinicio em curso, e e o que o finalizador da 2.7.28 e da 2.7.29 enxerga.
+CASA_TRAVADA=0
+trava_da_casa() {  # <update-transactions>: 0 = a casa e nossa
+  [ "$CASA_TRAVADA" = 1 ] || { exec 9<"$1" && flock -n 9 && CASA_TRAVADA=1; } 2>/dev/null
+}
+# .em-troca guarda o nome da ULTIMA transacao que comecou a trocar, gravado sob a trava logo antes da primeira troca: a ordem sai daqui,
+# nunca da data no nome. So ela pode ser desfeita, e nenhuma outra comeca enquanto ela nao terminar.
+# As da 2.7.28 e da 2.7.29 so aparecem pela linha no crontab. O finalizador delas nao olha a trava: solto no meio da troca nova, ele poe a
+# casa velha no lugar e a nova cai dentro dela. Por isso elas terminam antes.
+trocas_pendentes() {  # <update-transactions>, com o crontab ja lido: uma por linha
+  local t em
+  em="$(cat "$1/.em-troca" 2>/dev/null || true)"
+  for t in $(printf '%s\n' $em $(printf '%s\n' "$CRONTAB_ATUAL" | sed -n 's/.*# LEON_UPDATE_TX_\([A-Za-z0-9-]*\)$/\1/p') | awk '!v[$0]++'); do
+    [ -f "$1/$t/finalize.sh" ] || continue
+    case "$(cat "$1/$t/status" 2>/dev/null):$t" in committed:*|"prepared:$em") ;; rolled-back:*) [ -e "$1/$t/partidas" ] || continue ;; *) continue ;; esac
+    printf '%s\n' "$1/$t"
+  done
+}
+# QUEDA NO MEIO DA TROCA: SIGKILL ou queda da VPS entre a primeira troca e o reinicio deixava a casa partida para sempre. Quem chama
+# tem a trava da casa (o atualizador morreu) e conferiu o .em-troca.
+cura_troca_interrompida() {  # <tx>
+  local tx="$1" live lock="$1/.finalize-lock" i
+  live="$(tx_read "$tx" live-path)"
+  i="$(stat -c %i -- "$live" 2>/dev/null || true)"
+  if [ -f "$live/bridge.cjs" ] && ! grep -qx -- "$i" "$tx/inodes"; then   # outra casa foi posta no lugar (instalador, suporte): nao e nossa para desfazer
+    printf 'superada\n' > "$tx/status"
+    remove_finalize_cron "$tx"
+    RELATO_SEM_VERSAO=1 report_diagnostico_from_tx "$tx" erro "atualizador morto no meio da troca e a pasta da casa ja e outra; nao desfiz nada"
+    return 0
+  fi
+  if [ -e "$tx/.volta-avisada" ]; then finalize_lock_acquire "$lock" || return 0   # a volta ja falhou uma vez: tenta de novo a cada 10 min
+  else mkdir -p -- "$lock" && touch -- "$lock" || return 1; fi
+  if rollback_transaction "$tx" "⚠️ A atualização caiu no meio. Voltei para a versão anterior e o LEON está no ar. Pode mandar /atualiza de novo."; then
+    report_version_from_tx "$tx" prev-version
+    report_diagnostico_from_tx "$tx" erro "atualizador morto no meio da troca; reverteu pra versao anterior$([ "$VOLTA_DE_PE" = 1 ] || echo ', mas o servico nao subiu')"
+    finalize_lock_release "$lock"
+    return 0
+  fi
+  [ ! -f "$live/bridge.cjs" ] || restore_service_state "$tx"
+  [ -e "$tx/.volta-avisada" ] || { : > "$tx/.volta-avisada"; report_diagnostico_from_tx "$tx" erro "atualizador morto no meio da troca e a volta nao terminou; tento de novo a cada 10 min"; }
+  return 1
+}
+
 finalize_transaction() {
-  local tx="$1" marker live lock_dir thread chat tx_service skills_backup skills_path ledger_marca
+  local tx="$1" live lock_dir thread chat tx_service skills_backup skills_path ledger_marca em_troca
   case "$tx" in /*/update-transactions/*) ;; *) return 1 ;; esac
   [ -d "$tx" ] && [ ! -L "$tx" ] || return 1
   tx_service="$(tx_read "$tx" service-name)"
   printf %s "$tx_service" | grep -qE '^[A-Za-z0-9_.@-]+\.service$' || return 1
   SERVICE="$tx_service"
-  marker="$(tx_read "$tx" cron-marker)"
   live="$(tx_read "$tx" live-path)"
   thread="$(tx_read "$tx" thread-id)"
   chat="$(tx_read "$tx" chat-id)"
   NODE_BIN="$(node_da_tx "$tx")"
+  trava_da_casa "${tx%/*}" || return 0   # atualizador vivo, ou outro finalizador: o proximo tique confere
+  # Trava na mao = o atualizador morreu. So a ultima que comecou a trocar tem o que terminar; se nunca chegou a pedir o reinicio, desfaz.
+  em_troca="$(cat "${tx%/*}/.em-troca" 2>/dev/null || true)"
+  case "$(cat "$tx/status" 2>/dev/null || true):$em_troca" in
+    "prepared:${tx##*/}") cura_troca_interrompida "$tx"; return $? ;;
+    "committed:${tx##*/}") [ -s "$tx/restart-at" ] || { cura_troca_interrompida "$tx"; return $?; } ;;
+    "rolled-back:${tx##*/}") [ ! -e "$tx/partidas" ] || { insiste_depois_da_volta "$tx" "$live" "$thread" "$chat"; return 0; } ;;
+    prepared:*|committed:?*) remove_finalize_cron "$tx"; return 0 ;;   # morreu antes de trocar, ou outra ja trocou depois
+  esac
   case "$(cat "$tx/status" 2>/dev/null || true)" in
-    succeeded|rolled-back)
-      remove_finalize_cron "$marker"
+    succeeded|rolled-back|superada)
+      remove_finalize_cron "$tx"
       return 0 ;;
     committed) ;;
     *) return 0 ;;
@@ -3818,7 +3914,7 @@ finalize_transaction() {
       "$(cat "$tx/ledger-sha" 2>/dev/null || true)" >> "$live/upgrade.log" 2>/dev/null || true
     node_confere "$tx" "$live" "$thread" "$chat"
     printf 'succeeded\n' > "$tx/status"
-    remove_finalize_cron "$marker"
+    remove_finalize_cron "$tx"
     rm -f -- "$live/.update-pending.json" 2>/dev/null || true
     # Report HONESTO: a versao NOVA so agora, depois de passar na prova de saude.
     report_version_from_tx "$tx" new-version
@@ -3976,17 +4072,6 @@ fatal() {
   exit 1
 }
 
-# Desistencia antes da primeira troca: tira so a nossa linha. Devolver a copia inteira apagaria o que entrou no crontab
-# durante a preparacao (tarefa do dono, ou o finalizador de outra transacao). Sem a nossa linha a vista, devolve a copia.
-solta_cron_sem_troca() {
-  local marca
-  marca="$(tx_read "$1" cron-marker)"
-  if [ -n "$marca" ] && [ "$(tx_read "$1" had-crontab)" = 1 ] && "$CRONTAB_BIN" -l 2>/dev/null | grep -F -- "$marca" >/dev/null; then
-    remove_finalize_cron "$marca"
-  else
-    restore_crontab_from_tx "$1"
-  fi
-}
 cleanup_main() {
   local status=$?
   set +e
@@ -4017,7 +4102,9 @@ cleanup_main() {
   esac
   if [ "$status" -ne 0 ] && [ "$RESTARTING" -eq 0 ] && [ "$MUTATION_STARTED" != 2 ]; then   # 2: o finalizador e dono da transacao
     if [ "$MUTATION_STARTED" -eq 1 ]; then
-      rollback_inline "$TX_DIR" >/dev/null 2>&1 || true
+      rollback_inline "$TX_DIR" >/dev/null 2>&1 || {
+        FAIL_MESSAGE="A atualização parou no meio e a volta para a versão anterior ainda não terminou. Tento de novo sozinho em seguida."
+        RELATO_SEM_VERSAO=1 report_diagnostico_from_tx "$TX_DIR" erro "a volta para a versao anterior nao terminou; o finalizador tenta de novo" || true; }
       # Falhas anteriores ao segundo rename ainda deixam o stage candidato
       # fora do runtime. Ele nunca é estado recuperável e deve desaparecer em
       # qualquer rollback; o backup antigo continua preservado pela transação.
@@ -4030,12 +4117,13 @@ cleanup_main() {
       [ ! -e "$STAGE" ] || rm -rf -- "$STAGE"
       limpa_stage_selado "${SKILLS_STAGE:-}"
       if [ "$CRON_ARMED" -eq 1 ]; then
-        solta_cron_sem_troca "$TX_DIR" >/dev/null 2>&1 || true
+        remove_finalize_cron "$TX_DIR" >/dev/null 2>&1 || true
       fi
     fi
     # madrugada (update-auto, sem pedido humano): so log, sem mensagem repetida ao dono (03/09)
     if [ -n "$CHAT_ARG" ] || [ -z "${LEON_UPDATE_AUTO:-}" ]; then
       notify_from_runtime "$INSTALL_DIR" "⚠️ $FAIL_MESSAGE" "$THREAD_ARG" "$CHAT_ARG"
+      [ "$MUTATION_STARTED" -eq 0 ] || rm -f -- "$INSTALL_DIR/.update-pending.json"
     fi
   fi
   [ -z "$COMMIT_LOCK" ] || { finalize_lock_release "$COMMIT_LOCK"; COMMIT_LOCK=""; }
@@ -4069,6 +4157,27 @@ done
 # cron parado (binário presente) passa direto; o pós-sucesso (~2320) é quem religa o serviço.
 command -v "$CRONTAB_BIN" >/dev/null 2>&1 \
   || fatal "o agendador (cron) não está instalado nesta máquina; rode o instalador de novo pra restaurá-lo — sem ele o /atualiza não consegue concluir com segurança."
+
+le_crontab_ou_para() {
+  le_crontab || fatal "não consegui ler as tarefas agendadas (crontab) desta casa, então não troquei nada. Mande /atualiza de novo daqui a pouco."
+}
+# 2.7.30: sem flock nao ha trava, e sem trava duas trocas partem a casa: recusa aqui, com ela intacta. Troca pendente termina antes de a
+# casa ser lida, pelo finalizador dela, no cron. Passada uma hora ele nao vem mais (cron parado): a versao dela ja esta no lugar, entao ela
+# sai da fila sem ser desfeita. Rodar o finalizador daqui nao serve: numa volta ele para o servico, e nos junto.
+_r=0; flock -n "$INSTALL_DIR" true 2>/dev/null || _r=$?
+[ "$_r" -le 1 ] || fatal "Falta uma peça do sistema nesta máquina, então não troquei nada. Rode no terminal da VPS: sudo apt-get install --reinstall util-linux"
+le_crontab_ou_para
+outra_termina() {   # funcao, e nao variavel: a central recebe a linha do fatal, com o texto
+  fatal "outra atualização desta casa ainda está terminando, então não troquei nada. Pode levar até uma hora; depois, mande /atualiza de novo."
+}
+for _t in $(trocas_pendentes "$TX_ROOT"); do
+  _ti="$(( $(date +%s) - $(stat -c %Y -- "$_t/status") ))"
+  [ "${_ti#-}" -ge 3600 ] || outra_termina
+  [ "$(cat "$_t/status")" != prepared ] || fatal "uma atualização anterior parou no meio e não consegui terminar sozinho, então não troquei nada. Chame o suporte."
+  remove_finalize_cron "$_t"; le_crontab_ou_para
+  case "$CRONTAB_ATUAL" in *"# LEON_UPDATE_TX_${_t##*/}"*) outra_termina ;; esac
+  printf 'superada\n' > "$_t/status"
+done
 
 ENV_READ_SAFE="$(mktemp "${TMPDIR:-/tmp}/leon-env-read.XXXXXX")"
 safe_copy_state_file "$ENV_FILE" "$ENV_READ_SAFE" env \
@@ -4197,6 +4306,12 @@ LEON_ENGINE_CASA="$(env_get_from "$ENV_READ_SAFE" ENGINE)"
 case "$LEON_ENGINE_CASA" in claude|codex) ;; *) LEON_ENGINE_CASA=claude ;; esac   # 13/10: segue o runtime (leon2/lib/config.cjs: ENGINE || "claude", ENGINE_DEFAULT nao entra); o Node dedicado nao decide motor
 [ "${CASA_CODEX_SEM_CLI:-0}" != 1 ] || LEON_ENGINE_CASA=claude   # 15/12 (Skin): a mesma decisao do portao do Node (ver la)
 if [ "$LEON_ENGINE_CASA" = codex ]; then
+  # 2.7.30: casa Claude que ganhou o Codex (CODEX-NA-CASA-CLAUDE) e teve o ENGINE trocado depois: a versao do .env (ou o piso) nao roda no
+  # disco; vale a release mais nova que roda, a escolha do runtime (achaCodex). CODEX_BIN vivo segue como antes.
+  _b="$(env_get_from "$ENV_READ_SAFE" CODEX_BIN)"
+  if [ ! -x "$LEON_DATA_DIR/codex-cli/releases/$LEON_CODEX_CLI_VERSION/bin/codex" ] && { [ ! -f "$_b" ] || [ ! -x "$_b" ]; }; then
+    while IFS= read -r _r; do [ ! -f "$_r" ] || [ ! -x "$_r" ] || { _r="${_r%/bin/codex}"; LEON_CODEX_CLI_VERSION="${_r##*/}"; }; done < <(printf '%s\n' "$LEON_DATA_DIR"/codex-cli/releases/*/bin/codex | sort -V)
+  fi
   if ! printf %s "$LEON_CODEX_CLI_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([_-][A-Za-z0-9.-]+)?$'; then
     fatal "a versão esperada do Codex CLI é inválida."
   fi
@@ -4229,6 +4344,8 @@ mkdir -p -- "$TX_ROOT" "$CODEX_HOME_DIR" "$LEON_TMPDIR" "$LEON_WORK_AREA" \
 ensure_skills_personal_dir || fatal "nao consegui preparar a pasta de skills pessoais."
 chmod 0700 "$LEON_DATA_DIR" "$TX_ROOT" "$CODEX_HOME_DIR" 2>/dev/null || true
 validate_runtime_roots 1 || fatal "os caminhos de dados mudaram durante a preparação; runtime preservado."
+# 2.7.30: a casa e de um por vez, daqui ate o fim, e ninguem entra com troca pendente.
+trava_da_casa "$TX_ROOT" && [ -z "$(trocas_pendentes "$TX_ROOT")" ] || outra_termina
 # 22/09: varre restos de rodadas mortas ANTES de começar. Roda nos dois lugares porque o
 # .env pode mandar o catálogo pra fora do LEON_DATA_DIR, e o histórico do cliente tem
 # stage velho nos dois. O backup da transação corrente nunca é tocado (carimbo por TX_ID).
@@ -4284,7 +4401,7 @@ para_se_outra_termina() {
   for _t in "$TX_ROOT"/*/.finalize-lock; do
     _ti="$(finalize_lock_age "$_t")" || continue
     [ "$_ti" -ge "$LEON_FINALIZE_LOCK_TTL" ] || [ "$_ti" -le "-$LEON_FINALIZE_LOCK_TTL" ] \
-      || fatal "outra atualização desta casa ainda está terminando, então não troquei nada. Espere 10 minutos e mande /atualiza de novo."
+      || outra_termina
   done
 }
 para_se_outra_termina
@@ -4366,7 +4483,7 @@ printf '%s\n' "$INSTALLED_RELEASE_VERSION" > "$TX_DIR/prev-version" 2>/dev/null 
 # pronta (rede, prazo, arquitetura): segue como antes e o proximo /atualiza tenta de novo. Nunca rebaixa.
 # Teto de 120 s pros dois: o recibo do /atualiza vence em 360 s (leon2/lib/comandos.cjs).
 atras() { [ -z "$1" ] || { semver_ge "$1" "$2"; [ "$?" = 1 ]; }; }   # sem CLI ou versao menor (ilegivel nao conta)
-CLI_FIM=$(( $(date +%s) + 120 ))
+CLI_FIM=$(( $(date +%s) + 120 )); CODEX_RESERVA=""
 CLAUDE_BIN_ATUAL="$(_v="$(env_get_from "$ENV_READ_SAFE" CLAUDE_BIN || true)"; cli_do_runtime "${_v:-claude}" "$RUNTIME_PATH" || true)"   # o do runtime: CLAUDE_BIN || "claude"
 _cb="$(env_get_from "$ENV_READ_SAFE" CODEX_BIN)"; [ -z "$_cb" ] || _cb="$(realpath -m -s -- "$_cb")"
 case "$_cb" in ""|"$LEON_DATA_DIR/codex-cli/"*) _cb=produto ;; esac   # binario do dono: o .env nao troca (preserva), tentar reinstalaria em laco
@@ -4390,6 +4507,28 @@ if [ "$TEST_MODE" != "1" ] || [ "${LEON_TEST_CLI_NATIVO:-0}" = "1" ]; then
       printf 'Claude %s nao baixou, segue %s; ' "$LEON_CLAUDE_CLI_ALVO" "${CLAUDE_CLI_VERSAO_ATUAL:-ausente}" > "$TX_DIR/claude-aviso" 2>/dev/null || true
       say "   o programa do Claude $LEON_CLAUDE_CLI_ALVO nao ficou pronto agora; sigo com o de antes (${CLAUDE_CLI_VERSAO_ATUAL:-ausente}). $(cut -c1-200 "$LEON_DATA_DIR/claude-cli/.upgrade-ultimo.log" 2>/dev/null)"
     fi
+  fi
+  # CODEX-NA-CASA-CLAUDE (2.7.30, ordem do Leo): a pasta codex-cli/pedido e o pedido, o /login codex a cria quando falta o programa. So com gente
+  # esperando (a madrugada nao baixa 400 MB calada), depois do Claude e no prazo que sobrou. Falhou ou faltou disco: a atualizacao segue. Uma
+  # tentativa por pedido: tentou, ele sai (falta de disco nao tenta e o pedido fica); o resto da pasta codex-cli nao vale como pedido.
+  # Nao mexe no .env, no motor nem em CODEX_CLI_SUBIU: o runtime acha a release sozinho, sem reiniciar. Codex do dono (CODEX_BIN vivo ou de nome
+  # solto, ou no PATH) nao se toca. So release do produto atras do alvo: sobe calada (quem ja usa nao precisa de novo /login), uma tentativa por
+  # alvo, que o .upgrade-ultimo.log lembra.
+  if [ "$LEON_ENGINE_CASA" = claude ] && [ "${CASA_CODEX_SEM_CLI:-0}" != 1 ] && [ -z "${LEON_UPDATE_AUTO:-}" ]; then
+    _b="$(env_get_from "$ENV_READ_SAFE" CODEX_BIN || true)"; _p="$(cli_do_runtime "${_b:-codex}" "$RUNTIME_PATH" || true)"; _cx=""; [ ! -d "$LEON_DATA_DIR/codex-cli/pedido" ] || _cx=falta
+    for _r in "$LEON_DATA_DIR"/codex-cli/releases/*/bin/codex; do
+      [ -f "$_r" ] && [ -x "$_r" ] && [ "$_cx" != tem ] || continue; _r="${_r%/bin/codex}"; if atras "${_r##*/}" "$LEON_CODEX_CLI_ALVO"; then _cx=velha; else _cx=tem; fi
+    done
+    case "$_b" in ""|*/*) ;; *) _cx=tem ;; esac; [ ! -f "$_p" ] || [ ! -x "$_p" ] || _cx=tem
+    if [ "$_cx" = velha ] && grep -qsF -- "$LEON_CODEX_CLI_ALVO" "$LEON_DATA_DIR/codex-cli/.upgrade-ultimo.log"; then _cx=tem; fi
+    if [ -z "$_cx" ] || [ "$_cx" = tem ]; then :
+    elif [ "$(df -Pk -- "$LEON_DATA_DIR" 2>/dev/null | awk 'NR == 2 { print $4 + 0 }')" -lt 2097152 ] 2>/dev/null; then CODEX_RESERVA="Não instalei o Codex: este servidor tem menos de 2 GB livres. Libere espaço e mande /atualiza de novo."
+    else CODEX_RESERVA="O Codex está instalado; para usar, mande /login codex."
+      prepara_cli codex "$LEON_DATA_DIR" "$TX_ID" "$NODE_BIN" "$CLI_FIM" >/dev/null || CODEX_RESERVA="Não consegui instalar o Codex agora; o resto segue igual. Para tentar de novo, mande /login codex e depois /atualiza."
+      rmdir -- "$LEON_DATA_DIR/codex-cli/pedido" 2>/dev/null || true
+    fi
+    [ -z "$CODEX_RESERVA" ] || say "   $CODEX_RESERVA $(cut -c1-200 "$LEON_DATA_DIR/codex-cli/.upgrade-ultimo.log" 2>/dev/null || true)"
+    [ "$_cx" != velha ] || CODEX_RESERVA=""
   fi
 fi
 [ "${CODEX_INSTALA_PRODUTO:-0}" != 1 ] || [ "$CODEX_CLI_SUBIU" = 1 ] \
@@ -4446,6 +4585,7 @@ if [ "${LEON_FORCE:-}" != 1 ] \
     say "mesma versao $version, pedido do dono: $_dmot"
   elif [ -n "${CHAT_ARG:-}" ] && [ -z "${LEON_UPDATE_AUTO:-}" ]; then _msg="$_msg Reiniciar o serviço na mesma versão só vale para o dono cadastrado na casa, no privado."
   fi
+  _msg="$_msg${CODEX_RESERVA:+ $CODEX_RESERVA}"
   report_diagnostico_from_tx "$TX_DIR" "$_dres" "ja na versao $version; $_dmot" 2>/dev/null || true
   # Pedido humano merece resposta; o recibo so sai se o aviso saiu, e o deste pedido (pedidoEm) e nao ha outro /atualiza na fila (ele e daquele). Madrugada: silencio.
   if [ -n "${CHAT_ARG:-}" ] || [ -z "${LEON_UPDATE_AUTO:-}" ]; then
@@ -4920,16 +5060,11 @@ cp -- "$SCRIPT_PATH" "$TX_DIR/finalize.sh"
 chmod 0700 "$TX_DIR/finalize.sh"
 CRON_MARKER="$(cat "$TX_DIR/cron-marker")"
 if [ "$TEST_MODE" != "1" ] || [ "${LEON_TEST_ARM_CRON:-0}" = "1" ]; then
-  if "$CRONTAB_BIN" -l > "$TX_DIR/crontab.backup" 2>/dev/null; then
-    printf '1\n' > "$TX_DIR/had-crontab"
-  else
-    : > "$TX_DIR/crontab.backup"
-    printf '0\n' > "$TX_DIR/had-crontab"
-  fi
-  CURRENT_CRON="$(cat "$TX_DIR/crontab.backup")"
+  le_crontab_ou_para
   CRON_COMMAND="* * * * * /usr/bin/env bash $(printf '%q' "$TX_DIR/finalize.sh") --finalize $(printf '%q' "$TX_DIR") >/dev/null 2>&1 # $CRON_MARKER"
-  { [ -z "$CURRENT_CRON" ] || printf '%s\n' "$CURRENT_CRON"; printf '%s\n' "$CRON_COMMAND"; } \
+  if ! { [ -z "$CRONTAB_ATUAL" ] || printf '%s\n' "$CRONTAB_ATUAL"; printf '%s\n' "$CRON_COMMAND"; } \
     | "$CRONTAB_BIN" -
+  then fatal "não consegui gravar as tarefas agendadas (crontab) desta casa, então não troquei nada. Mande /atualiza de novo daqui a pouco."; fi
   CRON_ARMED=1
 fi
 
@@ -5264,7 +5399,11 @@ fi
 if [ "$SKILLS_STAGE_DEV" != "$SKILLS_PARENT_DEV" ]; then
   fatal "o catálogo preparado ($SKILLS_STAGE) está num sistema de arquivos diferente do destino ($SKILLS_PARENT); a troca atômica é impossível e nada foi trocado."
 fi
+stat -c %i -- "$INSTALL_DIR" "$STAGE" > "$TX_DIR/inodes"
+for _a in sessions topics; do { sha256sum < "$STAGE/$_a.json"; } > "$TX_DIR/$_a-da-troca" 2>/dev/null || true; done   # nao existe = vazio: o que nascer depois tambem volta
 para_se_outra_termina   # de novo: a preparacao leva minutos, e a volta de outra transacao pode ter comecado nela
+printf '%s\n' "$TX_ID" > "$TX_ROOT/.em-troca"
+sync -- "$TX_DIR"/* "$TX_ROOT/.em-troca" 2>/dev/null || true   # queda de energia: o que a volta le ja esta no disco
 MUTATION_STARTED=1
 if [ -e "$LEON_SKILLS_DIR" ]; then
   if [ ! -d "$LEON_SKILLS_DIR" ] || [ -L "$LEON_SKILLS_DIR" ]; then
@@ -5377,15 +5516,16 @@ fi
 
 # ---- HABILIDADES COMPLETAS NA CASA (24/08, lei do dono) --------------------
 # 2) BACKUP AGENDADO: casa auditada tinha ZERO backup (nunca foi agendado).
-_cron_add(){ local linha="$1" chave="$2" cur; command -v crontab >/dev/null 2>&1 || return 0
+_cron_add(){ local linha="$1" chave="$2" cur; command -v "$CRONTAB_BIN" >/dev/null 2>&1 || return 0
   # a chave de dedup vem EXPLICITA (caminho do script): extrair por campo ja errou duas
   # vezes (ultimo token = "2>&1" casava sempre; campo 6 da linha de node = /usr/bin/node).
   [ -n "$chave" ] || return 0
-  cur="$(crontab -l 2>/dev/null || true)"
+  le_crontab || { say "   crontab: nao consegui ler; $chave fica para a proxima atualizacao."; return 0; }
+  cur="$CRONTAB_ATUAL"
   printf %s "$cur" | grep -qF "$chave " >/dev/null 2>&1 && return 0
   printf %s "$cur" | grep -qF "${chave}\"" >/dev/null 2>&1 && return 0
   printf %s "$cur" | grep -qE "$(printf %s "$chave" | sed 's/[].[^$*\\/]/\\&/g')( |$|>)" && return 0
-  { [ -n "$cur" ] && printf '%s\n' "$cur"; printf '%s\n' "$linha"; } | crontab - 2>/dev/null || true; }
+  { [ -n "$cur" ] && printf '%s\n' "$cur"; printf '%s\n' "$linha"; } | "$CRONTAB_BIN" - 2>/dev/null || say "   crontab: nao consegui gravar; $chave fica para a proxima atualizacao."; }
 [ -f "$INSTALL_DIR/scripts/backup-diario.sh" ] && _cron_add "40 3 * * * $INSTALL_DIR/scripts/backup-diario.sh >/dev/null 2>&1" "$INSTALL_DIR/scripts/backup-diario.sh"
 # 2b) AUTO-UPDATE (31/08, achado do raio-x da frota): casa instalada antes de
 # agendar_rede existir (install.sh de 17/08) nunca ganhou os 4 cron do
@@ -5433,6 +5573,8 @@ fi
 if [ "$CLAUDE_CLI_ABAIXO_DA_MINIMA" = "1" ] && [ "$CLAUDE_CLI_SUBIU" = "0" ] && [ "$LEON_ENGINE_CASA" = claude ]; then
   notify_from_runtime "$INSTALL_DIR" "Um detalhe desta atualização: o programa do Claude desta casa (${CLAUDE_CLI_VERSAO_ATUAL:-versão desconhecida}) é mais velho que o mínimo ($LEON_CLAUDE_CLI_MINIMA) e não consegui atualizar agora (deve ter sido rede). Eu tento de novo sozinho no próximo /atualiza." "$THREAD_ARG" "$CHAT_ARG" || true
 fi
+# 3z-codex) (2.7.30) Codex pedido na casa Claude: entrou (falta o /login codex) ou nao entrou.
+[ -z "$CODEX_RESERVA" ] || notify_from_runtime "$INSTALL_DIR" "$CODEX_RESERVA" "$THREAD_ARG" "$CHAT_ARG" || true
 # 3a) (27/09) o teste do modelo com copia do login saiu do /atualiza: o Codex podia renovar o token
 # na copia e deixar o login do dono com um token ja gasto. Login vencido o proprio agente avisa na
 # primeira resposta. A marca velha de login vencido sai.
@@ -5478,10 +5620,11 @@ RESTART_STATUS=$?
 set -e
 if [ "$RESTART_STATUS" -ne 0 ]; then
   RESTARTING=0
+  [ "$RESTART_STATUS" != 3 ] || fatal "não consegui gravar no disco, então voltei para a versão anterior. Confira o espaço e mande /atualiza de novo."
   # a trava do commit fica ate o fim da volta (o cleanup_main solta): a volta pode esperar 130 s e o cron nao pode refaze-la no meio
   rollback_transaction "$TX_DIR" || fatal "o serviço recusou o reinício e a volta para a versão anterior ainda não terminou; tento de novo sozinho em seguida."
   [ "$VOLTA_DE_PE" = 1 ] || { report_diagnostico_from_tx "$TX_DIR" erro "o servico recusou o reinicio; reverteu pra versao anterior, mas o servico nao subiu"
-    fatal "o serviço recusou o reinício e, na volta para a versão anterior, também não subiu."; }
+    MUTATION_STARTED=2; exit 1; }   # a volta ja avisou o dono
   if [ "$RESTART_STATUS" -eq 2 ]; then
     fatal "não consegui levar as conversas para o runtime novo na hora de subir; a versão anterior foi restaurada."
   fi

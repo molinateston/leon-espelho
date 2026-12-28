@@ -2219,8 +2219,8 @@ if [ "$(id -u)" = "0" ] && [ "$LEON_FORCE_USER_PHASE" != "1" ]; then
 
   # Cria usuario '$LEON_USER' (sem sudo, blast radius pequeno)
   if ! id "$LEON_USER" >/dev/null 2>&1; then
+    [ -e "/home/$LEON_USER" ] || USER_CREATED=1   # pasta que ja existia e do dono: a falha nao pode apagar
     adduser --disabled-password --gecos "" "$LEON_USER" >/dev/null
-    USER_CREATED=1
   fi
 
   loginctl enable-linger "$LEON_USER" >/dev/null 2>&1 || true
@@ -2382,7 +2382,6 @@ if [ "$(id -u)" = "0" ] && [ "$LEON_FORCE_USER_PHASE" != "1" ]; then
   INSTALLER_TMP=""
   HAD_UNIT=0
   HAD_SUDOERS=0
-  HAD_CRONTAB=0
   HAD_LIVE=0
   HAD_SKILLS=0
   HAD_CODEX_CONFIG=0
@@ -2401,7 +2400,47 @@ if [ "$(id -u)" = "0" ] && [ "$LEON_FORCE_USER_PHASE" != "1" ]; then
     cp -p -- "$SUDOERS_PATH" "$SUDOERS_OLD"
     HAD_SUDOERS=1
   fi
-  if crontab -u "$LEON_USER" -l > "$CRONTAB_OLD" 2>/dev/null; then HAD_CRONTAB=1; else : > "$CRONTAB_OLD"; fi
+  # CRONTAB (2.7.30): leitura que falha nunca vira "crontab vazio". Instalar e desfazer releem na hora e mexem so nas nossas linhas:
+  # repor a copia do comeco apagaria o que o dono acrescentou durante a instalacao.
+  le_crontab() {  # poe em CRONTAB_ATUAL (vazio = a casa nao tem crontab); 1 = nao deu para ler
+    local e
+    CRONTAB_ATUAL="$(crontab -u "$LEON_USER" -l 2>/dev/null)" && return 0
+    CRONTAB_ATUAL=""
+    ! e="$(LC_ALL=C crontab -u "$LEON_USER" -l 2>&1 >/dev/null)" || return 1
+    case "$e" in *"no crontab for"*|*"can't open '$LEON_USER': No such file or directory"*) return 0 ;; *) return 1 ;; esac   # a segunda e a do busybox
+  }
+  crontab_da_casa() {  # instala = poe as nossas linhas; devolve = as nossas voltam ao que eram em CRONTAB_OLD
+    le_crontab || { echo "ERRO: nao consegui ler as tarefas agendadas (crontab) de '$LEON_USER'; nao gravei nada nelas." >&2; return 1; }
+    printf '%s' "${CRONTAB_ATUAL:+$CRONTAB_ATUAL$'\n'}" > "$CRONTAB_CANDIDATE" || return 1
+    python3 - "$CRONTAB_OLD" "$CRONTAB_CANDIDATE" "$INSTALL_DIR_TMP" "$1" <<'PY' || return 1
+import os,shlex,sys
+old,candidate,runtime,modo=sys.argv[1:]
+jobs=[
+ ("*/5 * * * *","scripts/update-guard.sh"),
+ ("* * * * *","scripts/update-verdict.sh"),
+ ("13 * * * *","scripts/update-auto.sh"),
+ ("21 * * * *","scripts/aviso-manha.sh"),
+]
+targets=[os.path.join(runtime,rel) for _,rel in jobs]
+le=lambda p: open(p,encoding="utf-8",errors="surrogateescape").read().split("\n")
+nossa=lambda line: any(target in line for target in targets)
+lines=[line for line in le(candidate) if not nossa(line)]
+while lines and not lines[-1]: lines.pop()
+if modo=="devolve":
+    lines+=[line for line in le(old) if nossa(line)]
+else:
+    for schedule,rel in jobs:
+        target=os.path.join(runtime,rel)
+        if os.path.isfile(target) and not os.path.islink(target):
+            lines.append(f"{schedule} {shlex.quote(target)} >/dev/null 2>&1")
+open(candidate,"w",encoding="utf-8",errors="surrogateescape").write("\n".join(lines)+( "\n" if lines else ""))
+PY
+    [ "$(cat -- "$CRONTAB_CANDIDATE")" != "$CRONTAB_ATUAL" ] || return 0
+    if [ -s "$CRONTAB_CANDIDATE" ]; then crontab -u "$LEON_USER" "$CRONTAB_CANDIDATE"; else crontab -u "$LEON_USER" -r; fi \
+      || { echo "ERRO: nao consegui gravar as tarefas agendadas (crontab) de '$LEON_USER'." >&2; return 1; }
+  }
+  le_crontab || { echo "ERRO: nao consegui ler as tarefas agendadas (crontab) de '$LEON_USER'; a casa segue como estava. Rode de novo daqui a pouco." >&2; exit 1; }
+  printf '%s' "${CRONTAB_ATUAL:+$CRONTAB_ATUAL$'\n'}" > "$CRONTAB_OLD"
   [ ! -d "$INSTALL_DIR_TMP" ] || HAD_LIVE=1
   [ ! -d "$TX_SKILLS_LIVE" ] || HAD_SKILLS=1
   [ -f "$LEON_CODEX_HOME_TMP/config.toml" ] && HAD_CODEX_CONFIG=1
@@ -2576,8 +2615,7 @@ EOF
       if [ "$HAD_SUDOERS" -eq 1 ]; then install -m 0440 "$SUDOERS_OLD" "$SUDOERS_PATH"; else rm -f -- "$SUDOERS_PATH"; fi
     fi
     if [ "$CRONTAB_APPLIED" -eq 1 ]; then
-      if [ "$HAD_CRONTAB" -eq 1 ]; then crontab -u "$LEON_USER" "$CRONTAB_OLD" >/dev/null 2>&1 || true
-      else crontab -u "$LEON_USER" -r >/dev/null 2>&1 || true; fi
+      crontab_da_casa devolve || echo "AVISO: confira com 'crontab -u $LEON_USER -l' se sobraram linhas de $INSTALL_DIR_TMP/scripts." >&2
     fi
     # Ultima conferencia do rollback: a unit que fica em /etc precisa apontar
     # pra um runtime que EXISTE. Se o caminho sumiu, a unit e entulho e so
@@ -2687,29 +2725,11 @@ EOF
 
   # Commit privilegiado da unit. Os arquivos ja foram trocados atomicamente
   # pela fase user e ainda possuem backup para este rollback.
-  python3 - "$CRONTAB_OLD" "$CRONTAB_CANDIDATE" "$INSTALL_DIR_TMP" <<'PY'
-import os,shlex,sys
-old,candidate,runtime=sys.argv[1:]
-jobs=[
- ("*/5 * * * *","scripts/update-guard.sh"),
- ("* * * * *","scripts/update-verdict.sh"),
- ("13 * * * *","scripts/update-auto.sh"),
- ("21 * * * *","scripts/aviso-manha.sh"),
-]
-targets=[os.path.join(runtime,rel) for _,rel in jobs]
-lines=open(old,encoding="utf-8",errors="strict").read().splitlines()
-lines=[line for line in lines if not any(target in line for target in targets)]
-for schedule,rel in jobs:
-    target=os.path.join(runtime,rel)
-    if os.path.isfile(target) and not os.path.islink(target):
-        lines.append(f"{schedule} {shlex.quote(target)} >/dev/null 2>&1")
-open(candidate,"w",encoding="utf-8").write("\n".join(lines)+( "\n" if lines else ""))
-PY
   SUDOERS_APPLIED=1
   install -m 0440 "$SUDOERS_CANDIDATE" "$SUDOERS_PATH.new"
   mv -f -- "$SUDOERS_PATH.new" "$SUDOERS_PATH"
   CRONTAB_APPLIED=1
-  crontab -u "$LEON_USER" "$CRONTAB_CANDIDATE"
+  crontab_da_casa instala
   if [ "$MOCK_MODE" != 1 ] && command -v systemd-analyze >/dev/null 2>&1; then
     systemd-analyze verify "$UNIT_CANDIDATE" >/dev/null 2>&1 || {
       rollback_install
