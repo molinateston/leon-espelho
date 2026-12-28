@@ -21,8 +21,8 @@ leon_preserva() {
 #       .env: toda linha do dono sai byte a byte. So entra no FIM a chave que falta, com o
 #       padrao do produto (ou com o valor que uma versao velha escondeu em #LEON-GUARDADO).
 #       A unica excecao e PRODUTO_ENV abaixo, e so quando o chamador provou que o valor atual
-#       e invalido (ele passa a chave em TROCAS). Saida 3 = o .env do dono tem linha que o
-#       bridge recusaria; nada e escrito e o chamador para sem mexer em nada.
+#       e invalido (ele passa a chave em TROCAS). Saida 3 = o .env do dono nao e texto UTF-8;
+#       nada e escrito e o chamador para sem mexer em nada.
 #       CODEX_BIN em TROCAS so troca quando o valor atual, lido como o bridge le, esta vazio ou
 #       dentro de <LEON_DATA_DIR>/codex-cli (o chamador passa LEON_DATA_DIR). Sem LEON_DATA_DIR,
 #       ou com binario do dono fora dessa pasta, a linha do dono fica (relatorio: binario-do-dono).
@@ -49,11 +49,11 @@ leon_preserva() {
 #   env-valor-seguro ENV CHAVE
 #       O mesmo leitor, sobre o arquivo aberto uma vez so com as guardas do bridge (arquivo
 #       comum, 0600 sem grupo/outros, dono = quem roda, nlink 1, ate 256 KiB, sem troca no meio).
-#       Linha fora do formato ou chave repetida = sai 1 (o bridge recusaria o arquivo inteiro).
+#       Linha torta e pulada e, na chave repetida, vale a ultima, como no LEON.
 #   env-exporta ENV
 #       'export CHAVE=<valor com aspas de shell>' pra cada chave ativa, lido como o bridge le. E o
 #       que o vigia do /atualiza avalia antes de disparar o atualizador (a linha crua exportada
-#       levava aspas e comentario literais pro atualizador). .env que o bridge recusaria: nada.
+#       levava aspas e comentario literais pro atualizador). .env sem as guardas de arquivo: nada.
 #   bases-do-dono ENV HOME [CHAVE=valor ...]
 #       LEITOR UNICO DAS PASTAS (24/09, rodada 5). Imprime 'CHAVE=<valor com aspas de shell>' pras
 #       pastas que o bridge deriva do LEON_DATA_DIR, na ORDEM do bridge: (1) LEON_DATA_DIR do .env
@@ -103,13 +103,13 @@ except ImportError:  # Python 3.10 e 3.9 (Ubuntu 22.04, Debian 11): o instalador
         _toml = None
 
 # ---------------------------------------------------------------------------------------------
-# A LISTA EXPLICITA do .env: as UNICAS chaves que o produto pode mudar numa linha que ja existe,
-# e so quando o valor atual e invalido (quem prova a invalidez e o chamador; aqui so se recusa
-# qualquer chave fora desta lista).
+# As UNICAS chaves do .env que o produto muda numa linha que ja existe, e so com o valor atual invalido (quem prova e o chamador).
 PRODUTO_ENV = {
     "LEON_CODEX_CLI_VERSION": "versao do Codex CLI pinada; muda so quando o CLI da casa ficou abaixo do minimo da release e o atualizador instalou o novo (o velho continua no disco)",
     "CODEX_BIN": "binario pinado do Codex; muda junto com a versao acima, ou quando o caminho atual nao e executavel, e so se ele aponta pra dentro de <LEON_DATA_DIR>/codex-cli (binario proprio do dono fica)",
     "CLAUDE_BIN": "binario do Claude; muda so quando o CLI da casa ficou abaixo do minimo e o atualizador instalou o novo",
+    "CLAUDE_API_BIN": "o mesmo Claude, na casa Codex: quem o usa sao as conexoes por chave de API; muda so de uma release do produto para outra",
+    "LEON_LICENSE_EMAIL": "so na reinstalacao, quando a central recusa o e-mail atual e acabou de aceitar o que o dono informou",
     "LEON_MACHINE_ID": "id derivado da maquina (MAC + hostname) que a central usa na ativacao; muda so na reinstalacao, quando nao bate com a maquina onde o instalador roda",
     "LEON_LICENSE_KEY": "chave que a central devolve na ativacao; muda so quando a atual falta, esta malformada ou difere da que a central acabou de devolver",
     "TELEGRAM_BOT_TOKEN": "so na reinstalacao, quando o Telegram recusa o token atual (getMe) e o dono informou outro que o Telegram aceita",
@@ -154,7 +154,9 @@ soft-webinar-script soft-webinar-slides soft-webinario
 processo-refinamentos-corte-video soft-cerebro-obsidian soft-conteudo-ganchos soft-edicao-motion soft-espiao soft-estudo-de-marca soft-jev soft-motores-api soft-nfse-emissao soft-planejamento-estrategico soft-processos-pop soft-raspagem soft-rh-contratacao soft-rh-desenvolvimento soft-vendas-diagnostico
 """.split())
 
-RE_KV = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$")                      # o mesmo do bridge
+# o \s e o trim() do JavaScript: com o U+FEFF e sem o U+0085 e os U+001C a U+001F do Python
+ESPACO = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+RE_KV = re.compile(r"^[@]*([A-Z][A-Z0-9_]*)[@]*=[@]*([^\r\u2028\u2029\x00]*?)[@]*$".replace("@", ESPACO))   # o par() do leon2/lib/config.cjs
 RE_GUARDADO = re.compile(r"^#LEON-GUARDADO fora-da-allowlist ([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$")
 RE_ESTRITO = re.compile(r"""^\s*LEON_ENV_ESTRITO\s*=\s*["']?1["']?\s*(?:#.*)?$""")
 
@@ -187,31 +189,15 @@ def linhas_do_env(texto):
 
 
 def valor_do_bridge(bruto):
-    v = re.sub(r"\s+#.*$", "", bruto).strip()
+    v = re.sub("[" + ESPACO + "]+#.*$", "", bruto).strip(ESPACO)
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
         v = v[1:-1]
     return v
 
 
 def confere_env(linhas):
-    """As mesmas recusas do readSafeEnvFile do bridge. Devolve (problemas, ativas)."""
-    problemas, ativas = [], {}
-    for i, l in enumerate(linhas):
-        if not l.strip() or re.match(r"^\s*#", l):
-            continue
-        m = RE_KV.match(l)
-        if not m:
-            problemas.append("formato linha:%d" % (i + 1))
-            continue
-        k = m.group(1)
-        if k in ativas:
-            problemas.append("repetida %s" % k)
-            continue
-        v = valor_do_bridge(m.group(2))
-        if re.search(r"[\r\n\x00]", v) or len(v) > 8192:
-            problemas.append("valor %s" % k)
-        ativas[k] = i
-    return problemas, ativas
+    """{chave: linha que vale}, como o lerEnv do LEON: linha torta e pulada, na repetida vale a ultima."""
+    return {m.group(1): i for i, m in enumerate(map(RE_KV.match, linhas)) if m}
 
 
 def le_pares(caminho):
@@ -326,10 +312,7 @@ def env_acrescenta(env, padroes_arq, trocas_arq, saida, relatorio, data_dir=""):
         return 3
     bom = BOM_ENV if texto.startswith(BOM_ENV) else ""
     linhas = linhas_do_env(texto)
-    problemas, ativas = confere_env(linhas)
-    if problemas:
-        open(relatorio, "w").write("".join("recusa %s\n" % p for p in problemas))
-        return 3
+    ativas = confere_env(linhas)
     estrito = any(RE_ESTRITO.match(l) for l in linhas)
     guardadas = {}
     for l in linhas:
@@ -397,9 +380,8 @@ def env_acrescenta(env, padroes_arq, trocas_arq, saida, relatorio, data_dir=""):
             corpo += "\n"
         corpo += "# LEON %s: chaves que faltavam neste .env (nenhuma linha acima foi mudada)\n" % time.strftime("%Y-%m-%d", time.gmtime())
         corpo += "".join(n + "\n" for n in novas)
-    p2, _ = confere_env(corpo.split("\n"))
-    if p2:
-        raise SystemExit("o .env acrescido nao passaria no bridge: " + " ".join(p2))
+    if feitas - set(confere_env(corpo.split("\n"))):
+        raise SystemExit("o LEON nao leria o .env acrescido: " + " ".join(sorted(feitas)))
     grava(saida, (bom + corpo).encode("utf-8"))
     open(relatorio, "w").write("".join(r + "\n" for r in rel))
     return 0
@@ -955,12 +937,9 @@ def le_env_seguro(caminho):
 
 
 def ativas_do_texto(texto):
-    """{chave: valor como o bridge le}; None = o bridge recusaria o arquivo inteiro."""
+    """{chave: valor como o bridge le}"""
     linhas = linhas_do_env(texto)
-    problemas, idx = confere_env(linhas)
-    if problemas:
-        return None
-    return {k: valor_do_bridge(RE_KV.match(linhas[i]).group(2)) for k, i in idx.items()}
+    return {k: valor_do_bridge(RE_KV.match(linhas[i]).group(2)) for k, i in confere_env(linhas).items()}
 
 
 def env_valor_seguro(caminho, chave):
@@ -1554,7 +1533,7 @@ if [ -n "$_motor_casa" ]; then
     echo "ERRO: esta casa roda o motor $_motor_casa e o comando pediu $LEON_ENGINE." >&2
     echo "Reinstalar nao troca o motor do dono. Nada foi mexido." >&2
     echo "Pra reinstalar mantendo: rode de novo com LEON_ENGINE=$_motor_casa." >&2
-    echo "Pra TROCAR de motor de proposito: rode com LEON_TROCA_MOTOR=1." >&2
+    echo "Pra TROCAR de motor: mande /$LEON_ENGINE pro teu LEON no Telegram. LEON_TROCA_MOTOR=1 aqui so instala o programa do outro motor." >&2
     exit 1
   fi
 fi
@@ -1747,6 +1726,11 @@ fi
 
 [ "$MODO" = --sincroniza ] || falha "uso: --baixa-para DIR | --sincroniza"
 SK="${LEON_SKILLS_DIR:-}"; [ -n "$SK" ] && [ -d "$SK" ] || falha "LEON_SKILLS_DIR ausente"
+# os caminhos desta casa no lugar dos marcadores, como a instalacao e o /atualiza fazem; sem isso, nada entra
+{ grep -rlZ '@@LEON_' "$W/r/leon-skills" 2>/dev/null || true; } | xargs -0r python3 -I -c 'import sys
+for p in sys.argv[3:]:
+    b=open(p,"rb").read().replace(b"@@LEON_SKILLS_DIR@@",sys.argv[1].encode()).replace(b"@@LEON_WORK_AREA@@",sys.argv[2].encode()); open(p,"wb").write(b)' "$SK" "${LEON_WORK_AREA:-$HOME/trabalho}" \
+  || falha "nao consegui por os caminhos desta casa nas habilidades; nada foi mexido"
 TIRADAS="$HOME/.leon-acesso/tiradas/$(date -u +%Y%m%dT%H%M%SZ)"
 pos=0; tir=0
 # entra ou atualiza o que esta no pacote
@@ -2079,20 +2063,21 @@ try:
     rel=os.path.relpath(target,home)
     if rel.startswith("../") or rel in (".",".."):
         raise ValueError("prefixo gerenciado escapa da home")
-    cursor=home
+    # Somos root numa pasta do cliente: confere e muda pelo mesmo descritor, sem reabrir o caminho.
+    cursor=home; pasta=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW; fd=os.open(home,pasta)
     for part in rel.split(os.sep):
         cursor=os.path.join(cursor,part)
-        try: info=os.lstat(cursor)
+        try: fd=os.open(part,pasta,dir_fd=fd)
         except FileNotFoundError: break
-        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
-            raise ValueError(f"{cursor} não é diretório real")
+        except OSError: raise ValueError(f"{cursor} não é diretório real")
+        info=os.fstat(fd)
         if info.st_uid not in (0,uid):
             raise ValueError(f"{cursor} pertence a outro usuário")
         # Uma tentativa root antiga pode ter criado somente o contêiner com
         # dono root. Corrigimos o contêiner, nunca conteúdo/release existente.
         if info.st_uid==0:
-            os.chown(cursor,uid,gid,follow_symlinks=False)
-        os.chmod(cursor,0o700,follow_symlinks=False)
+            os.fchown(fd,uid,gid)
+        os.fchmod(fd,0o700)
 except Exception as exc:
     print(f"ERRO: prefixo gerenciado não pôde ser reparado: {exc}",file=sys.stderr)
     raise SystemExit(1)
@@ -2369,11 +2354,11 @@ PY
     || { echo "ERRO: pacote principal do Codex diverge do hash homologado." >&2; return 1; }
   verify_codex_package_archive "$platform_tgz" "$platform_sha512" platform "$LEON_CODEX_CLI_VERSION" "$target_triple" \
     || { echo "ERRO: pacote nativo do Codex diverge do hash homologado." >&2; return 1; }
-  tar --no-same-owner --no-same-permissions -xzf "$main_tgz" -C "$main_extract"
-  tar --no-same-owner --no-same-permissions -xzf "$platform_tgz" -C "$platform_extract"
+  tar --no-same-owner --no-same-permissions -xzf "$main_tgz" -C "$main_extract" || return 1   # disco cheio: quem chama usa ||, e o set -e nao vale aqui dentro
+  tar --no-same-owner --no-same-permissions -xzf "$platform_tgz" -C "$platform_extract" || return 1
   mkdir -p "$stage_dir/lib/node_modules/@openai" "$stage_dir/bin"
-  mv -- "$main_extract/package" "$stage_dir/lib/node_modules/@openai/codex"
-  mv -- "$platform_extract/package" "$stage_dir/lib/node_modules/@openai/$platform_alias"
+  mv -- "$main_extract/package" "$stage_dir/lib/node_modules/@openai/codex" || return 1
+  mv -- "$platform_extract/package" "$stage_dir/lib/node_modules/@openai/$platform_alias" || return 1
   ln -s ../lib/node_modules/@openai/codex/bin/codex.js "$stage_dir/bin/codex"
   chmod 0700 "$stage_dir/lib/node_modules/@openai/codex/bin/codex.js"
   if [ "$(id -u)" -eq 0 ] && [ "$target_user" != root ]; then chown -R "$target_user:$target_user" "$stage_dir"; fi
@@ -2514,25 +2499,20 @@ PY
 # dedicado, com o Node dedicado na frente do PATH (o bin/codex e um .js com
 # shebang "env node"). Nada do shell de quem chamou vaza pro motor, e a
 # credencial nasce em $LEON_CODEX_HOME. Login, prova do modelo e status usam isto.
-# Manifesto de integridade do runtime (verbatim do install-codex.sh / updater):
-# o bridge confere no boot cada arquivo contra este sha256. Sem regravar aqui,
-# uma reexecucao do instalador numa casa ja atualizada deixaria o manifesto
-# velho do updater e o bridge acusaria "runtime alterado" sem motivo.
+# Lista do que e do PROGRAMA, com o sha256 de cada arquivo (28/12, EXTRA-6; a mesma lista do atualizador): a recusa de escrita do
+# motor e a conferencia diaria do leon-faxina leem daqui. Os nomes vem dos PACOTES, nunca da casa: numa reinstalacao a casa tem
+# arquivo do dono nas mesmas pastas. Enquanto a copia corre nao ha lista, senao a conferencia diaria acusaria mudanca.
+PROGRAMA_NOMES=""
+soma_programa() {  # soma_programa <pasta do pacote extraido>
+  rm -f -- "$INSTALL_DIR/.leon-runtime-files.sha256"
+  PROGRAMA_NOMES+="$(cd -- "$1" && find bridge.cjs capabilities.json leon2 lib lib-motores appserver workers scripts smoke -type f ! -path '*/node_modules/*' 2>/dev/null || true)"$'\n'
+}
 write_runtime_files_manifest() {
-  # `local a="$1" b="$a/x"` NAO enxerga o $a da mesma linha: o b sai como "/x" e o
-  # manifesto ia parar na raiz do disco. Duas linhas, de proposito.
-  local stage="$1"
-  local destination="$stage/.leon-runtime-files.sha256"
-  local rel
-  : > "$destination"
-  for rel in bridge.cjs capabilities.json \
-    appserver/adapter.cjs appserver/index.cjs \
-    lib-motores/codex-appserver.cjs lib-motores/claude.cjs lib-motores/index.cjs lib/onboarding.js lib/meta-connect.js lib/meta-graph.js lib/license.js \
-    workers/piper.js workers/edge-tts.js workers/hostinger-health.cjs; do
-    [ -f "$stage/$rel" ] && [ ! -L "$stage/$rel" ] || continue
-    printf '%s  %s\n' "$(sha256sum "$stage/$rel" | awk '{print $1}')" "$rel" >> "$destination"
-  done
-  chmod 0600 "$destination"
+  local lista="$1/.leon-runtime-files.sha256" rel
+  printf '%supdate-pago.sh\n' "$PROGRAMA_NOMES" | LC_ALL=C sort -u | while IFS= read -r rel; do
+    [ -z "$rel" ] || [ ! -f "$1/$rel" ] || [ -L "$1/$rel" ] || ( cd -- "$1" && sha256sum -- "$rel" )
+  done > "$lista"
+  chmod 0600 "$lista"
 }
 
 # Uso: codex_env_limpo [--timeout SEG] <args do codex>. O timeout entra DENTRO
@@ -2632,7 +2612,7 @@ provar_modelo_codex() {
     saida=$(mktemp); ultima="$saida.ultima"
     rc=0
     codex_env_limpo --timeout 90 exec --skip-git-repo-check --ephemeral -C "$LEON_WORK_AREA" \
-      -m "$m" -o "$ultima" "responda apenas OK" >"$saida" 2>&1 || rc=$?
+      -m "$m" -o "$ultima" "responda apenas OK" >"$saida" 2>&1 </dev/null || rc=$?
     if [ "$rc" -eq 0 ] && [ -s "$ultima" ]; then
       rm -f -- "$saida" "$ultima"
       CODEX_MODEL="$m"
@@ -2800,6 +2780,10 @@ if [ -f "$PEDIDO_UPDATE" ]; then
     )
   fi
 fi
+# Atualizador trabalhando (a trava da casa esta com ele): quem fala e ele. O recibo espera, por ate 30 minutos.
+TX_DO_LEON="$(sed -n "s/^[[:space:]]*LEON_DATA_DIR[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" "$BRIDGE_DIR/.env" 2>/dev/null | tail -1)"
+TX_DO_LEON="${TX_DO_LEON:-$HOME/.leon}/update-transactions"
+if [ -d "$TX_DO_LEON" ] && [ -n "$(find "$RECIBO" -mmin -30 2>/dev/null)" ] && ! flock -n "$TX_DO_LEON" true 2>/dev/null; then exit 0; fi
 # --- fim LEON-HANDOFF-UPDATE ------------------------------------------------
 '''
 velho = re.compile(r'^# --- LEON-HANDOFF-UPDATE v1 .*?^# --- fim LEON-HANDOFF-UPDATE -*\n', re.M | re.S)
@@ -2995,6 +2979,18 @@ if [ "$(id -u)" = "0" ] && [ "$MOCK_MODE" != "1" ]; then
   # 23/10: uma instalacao por vez. A trava fica com o root e com a fase do usuario (herdam o fd) ate o fim.
   exec 9>/run/leon-instalador.lock && flock -n 9 \
     || { echo "ERRO: outra instalacao do LEON esta rodando nesta VPS; espere ela terminar e rode de novo." >&2; exit 1; }
+  # R22 (28/12): a trava do atualizador (flock na pasta das transacoes) e a linha do finalizador no cron. Espera a atualizacao terminar e
+  # segura a trava ate o fim, senao a volta dela desfaz esta instalacao. Presa ha mais de 10 minutos, segue com aviso: reinstalar e o conserto.
+  if [ -d "${LEON_DATA_DIR:-/nao}/update-transactions" ] && exec 8<"$LEON_DATA_DIR/update-transactions"; then
+    for _i in $(seq 0 "${LEON_TEST_ESPERA_ATUALIZADOR:-60}"); do
+      if flock -n 8; then
+        case "$(crontab -u "${LEON_USER:-leon}" -l 2>/dev/null)" in *LEON_UPDATE_TX_*) flock -u 8 ;; *) _i=livre; break ;; esac   # solta: quem termina a atualizacao precisa dela
+      fi
+      [ "$_i" != 0 ] || echo ">> uma atualizacao do LEON esta terminando nesta VPS; espero por ela ate 10 minutos."
+      sleep "${LEON_TEST_PASSO_ATUALIZADOR:-10}"
+    done
+    [ "$_i" = livre ] || echo "   (aviso) a atualizacao nao terminou em 10 minutos; sigo com a instalacao."
+  fi
   # 23/10 (transacao da unit): antes da troca, a unit de antes vai inteira pro lado (.antes-node; vazio = nao
   # havia unit). Ele so sobra quando uma instalacao morreu sem trap depois de trocar a unit: com o LEON
   # ativo na unit nova a sobra so sai; parado, a de antes volta antes de qualquer outra conferencia.
@@ -3072,6 +3068,7 @@ if [ "$(id -u)" = "0" ] && [ "$MOCK_MODE" != "1" ]; then
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
   APT_INSTALL=(apt-get install -y -qq -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)   # 19/10: VPS nova segura o dpkg nos primeiros minutos (cloud-init, unattended-upgrades)
 
+  dpkg --configure -a --force-confdef --force-confold >/dev/null 2>&1 </dev/null || true   # pacote que a maquina deixou pela metade trava todo apt-get ate alguem terminar
   # Um repositorio alheio quebrado nao pode derrubar a instalacao inteira: o
   # update avisa e segue com o indice que existe; o install e que decide.
   apt-get update -qq -o DPkg::Lock::Timeout=300 >/dev/null 2>/tmp/apt-update.err \
@@ -3769,6 +3766,7 @@ PY
     rm -rf -- "$STAGE" "$TARBALL"
     exit 1
   fi
+  soma_programa "$INNER"
   libera_escrita_do_pacote "$INNER" "$INSTALL_DIR"
   cp -a "$INNER"/. "$INSTALL_DIR"/
   # 17/09: "cp -a INNER/." carrega o MODO do diretorio de origem pro destino, e INNER
@@ -3915,6 +3913,7 @@ PY
   fi
   BUNDLE_EXTRACT=$(mktemp -d)
   tar --no-same-owner --no-same-permissions -xzf "$BUNDLE_TMP" -C "$BUNDLE_EXTRACT"
+  soma_programa "$BUNDLE_EXTRACT"
   libera_escrita_do_pacote "$BUNDLE_EXTRACT" "$INSTALL_DIR"
   cp -a "$BUNDLE_EXTRACT"/. "$INSTALL_DIR"/
   # 17/09 (medido na bancada): este e o TERCEIRO cp -a para a casa e era o unico sem chmod.
@@ -3927,7 +3926,6 @@ PY
   chmod 0600 "$INSTALL_DIR/appserver"/*.cjs "$INSTALL_DIR/appserver/package.json" "$INSTALL_DIR/lib"/*.js "$INSTALL_DIR/lib-motores"/*.cjs 2>/dev/null || true
   rm -rf -- "$BUNDLE_EXTRACT"
   rm -f -- "$BUNDLE_TMP"
-  write_runtime_files_manifest "$INSTALL_DIR"
   echo "   runtime app-server validado e aplicado."
 
   # Atualizador assinado que preserva o motor Codex: baixado do GitHub, central de reserva (updater_url
@@ -4099,6 +4097,10 @@ PY
   # Memoria/persona do cliente sem copia = perda total se a VPS morrer.
   agendar_rede "$INSTALL_DIR/scripts/backup-diario.sh"  "40 3 * * *"
 
+  # 24/12: limpeza diaria do disco. O node sai da unit na hora, porque a pasta dele muda de versao.
+  if [ -f "$INSTALL_DIR/leon2/bin/leon-faxina" ] && le_crontab && ! printf %s "$CRONTAB_ATUAL" | grep -qF leon2/bin/leon-faxina; then
+    { [ -z "$CRONTAB_ATUAL" ] || printf '%s\n' "$CRONTAB_ATUAL"; printf '%s\n' "30 4 * * * N=\$(sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' /etc/systemd/system/leon-agente.service); nice -n 19 \"\${N:-node}\" $INSTALL_DIR/leon2/bin/leon-faxina --aplicar >/dev/null 2>&1"; } | crontab - 2>/dev/null || true
+  fi
   # ------------------------------------------------------------
   # 2.3b Skills do metodo Soft. Repo TRANCADO (so leitura); a chave
   # veio dentro do proprio pacote pago (ja validado por e-mail acima).
@@ -4190,7 +4192,7 @@ for p in sys.argv[3:]:
             cp "$FU_TMP/r/fonte" "$SKILLS_DIR/.fonte-unica-sha" 2>/dev/null || true; FONTE_UNICA_OK=1
             mkdir -p -m 700 "$HOME/.leon-acesso" && cp "$FU_TMP/puxa.sh" "$HOME/.leon-acesso/puxa-skills.sh" \
               && cp "$FU_TMP/pub.pem" "$HOME/.leon-acesso/release-pub.pem" \
-              && { printf 'LEON_CENTRAL=%q\nEMAIL=%q\nLEON_SKILLS_DIR=%q\n' "$CENTRAL" "$EMAIL" "$SKILLS_DIR" > "$HOME/.leon-acesso/config"; } \
+              && { printf 'LEON_CENTRAL=%q\nEMAIL=%q\nLEON_SKILLS_DIR=%q\nLEON_WORK_AREA=%q\n' "$CENTRAL" "$EMAIL" "$SKILLS_DIR" "$LEON_WORK_AREA" > "$HOME/.leon-acesso/config"; } \
               && chmod 600 "$HOME/.leon-acesso/config" || echo "   (aviso) nao gravei o puxador de habilidades em ~/.leon-acesso."
             # A casa de acesso puxa sozinha a skill dada ou tirada pelo dono: uma vez por hora.
             if [ -x "$HOME/.leon-acesso/puxa-skills.sh" ] && command -v crontab >/dev/null 2>&1; then
@@ -4308,6 +4310,7 @@ injetar_handoff_update_verdict "$INSTALL_DIR/scripts/update-verdict.sh" || exit 
 # 2.7.29: conector ligado nao conta como trabalho na atualizacao da madrugada (funcao do proprio atualizador, uma fonte so)
 eval "$(sed -n '/^ajustar_update_auto() {/,/^# fim ajustar_update_auto$/p' "$INSTALL_DIR/update-pago.sh")"
 if declare -F ajustar_update_auto >/dev/null; then ajustar_update_auto "$INSTALL_DIR/scripts" || exit 1; fi
+[ -z "$PROGRAMA_NOMES" ] || write_runtime_files_manifest "$INSTALL_DIR"   # por ultimo: os scripts acabaram de ser ajustados
 
 cd "$INSTALL_DIR"
 
@@ -4368,9 +4371,10 @@ except Exception:
   fi
   rm -f -- "$DRAIN_FILE"
 
+  _leu=0; _recusou=0
   for _ in $(seq 1 150); do
     UPDATES_FILE=$(mktemp)
-    telegram_api_get_file "$BOT_TOKEN" "$OFFSET_Q" "$UPDATES_FILE" 10 || printf '{}\n' > "$UPDATES_FILE"
+    if telegram_api_get_file "$BOT_TOKEN" "$OFFSET_Q" "$UPDATES_FILE" 10; then _leu=$((_leu + 1)); else [ $? != 22 ] || _recusou=$((_recusou + 1)); printf '{}\n' > "$UPDATES_FILE"; fi   # 22 = o Telegram respondeu com erro; rede fora nao conta
     CAPTURA=$(python3 -c '
 import json, sys
 nonce = sys.argv[1].strip().upper()
@@ -4405,7 +4409,8 @@ print("%s|%s" % (chat_id, last_id if last_id >= 0 else ""))
 
   if ! printf %s "$OWNER_CHAT_ID" | grep -qE '^-?[1-9][0-9]*$'; then
     echo "ERRO: nao recebi a frase de vinculacao. Nada foi sobrescrito e o servico antigo continua no ar." >&2
-    echo "Rode o instalador de novo e envie a frase mostrada na tela." >&2
+    if [ "$_recusou" -gt "$_leu" ]; then echo "O Telegram nao me deixou ler as mensagens deste bot. Quase sempre e outro programa usando o mesmo bot (outro LEON ligado, ou um webhook). Desligue o outro, ou crie um bot novo no @BotFather, e rode o instalador de novo." >&2
+    else echo "Rode o instalador de novo e envie a frase mostrada na tela." >&2; fi
     exit 1
   fi
 fi
@@ -4456,6 +4461,7 @@ LEON_DATA_DIR=$LEON_DATA_DIR
 BRAIN_DIR=$BRAIN_DIR
 PERSONA_DIR=$PERSONA_DIR
 LEON_SKILLS_DIR=$LEON_SKILLS_DIR
+LEON_SKILLS_PESSOAIS_DIR=$LEON_SKILLS_PESSOAIS_DIR
 LEON_TMPDIR=$LEON_TMPDIR
 LEON_WORK_AREA=$LEON_WORK_AREA
 LEON_STATE_DIR=$LEON_STATE_DIR
@@ -4509,8 +4515,7 @@ EOF
 # padrao do produto). TROCAS e so da lista PRODUTO_ENV do preserva-casa.py e so com o valor
 # atual provado invalido aqui (id de outra maquina, token que o Telegram recusa, chave de
 # licenca que a central nao devolveu). Fim do #LEON-GUARDADO e do filtro por allowlist.
-# .env que o bridge recusaria (linha fora do formato, chave repetida): o instalador para sem
-# escrever nada e diz a linha; consertar seria reescrever o arquivo do dono.
+# Linha torta ou chave repetida fica como esta: o LEON pula a torta e usa a ultima repetida.
 _ENV_RELATORIO=""
 escreve_env_do_dono() {
   local PADROES="$1" TROCAS="${2:-}"
@@ -4561,7 +4566,7 @@ escreve_env_do_dono() {
     echo "Nada foi escrito: o .env e teu e eu nao reescrevo linha tua. Corrija essa linha e rode o instalador de novo." >&2
     rm -rf -- "$OBRA"; exit 1
   fi
-  if [ -e "$ENVF" ] && cmp -s -- "$ENVF" "$OBRA/saida"; then
+  if [ -e "$ENVF" ] && chmod 600 -- "$ENVF" && cmp -s -- "$ENVF" "$OBRA/saida"; then
     _ENV_RELATORIO="$(cat -- "$OBRA/relatorio")"
     rm -rf -- "$OBRA"
     return 0
@@ -4733,6 +4738,14 @@ if [ -f "$INSTALL_DIR/.env" ]; then
       echo ">> o bot desta casa continua valido no Telegram: mantive o token dela (o informado agora nao foi aplicado)."
     fi
     rm -f -- "$_tg"
+  fi
+  # e-mail da licenca (P8): so quando a central recusa o da casa (nao existe ou esta bloqueado; sem resposta, fica) e o informado agora ja passou no download.
+  _v="$(_env_atual LEON_LICENSE_EMAIL)"
+  if [ "$MOCK_MODE" != "1" ] && [ -n "$_v" ] && [ "$_v" != "$EMAIL" ]; then
+    case "$(curl -sS -G --connect-timeout 10 --max-time 20 --data-urlencode "email=$_v" "$CENTRAL/status" 2>/dev/null || true)" in
+      *'"ok":false'*|*'"ativo":false'*) _ENV_TROCAS="${_ENV_TROCAS}LEON_LICENSE_EMAIL=$EMAIL
+" ;;
+    esac
   fi
   # Codex CLI: so quando o binario que a casa aponta nao executa.
   if [ "$LEON_ENGINE" = codex ] && [ "$MOCK_MODE" != "1" ]; then
@@ -4928,12 +4941,12 @@ if [ "$MOCK_MODE" != "1" ]; then
 
   sudo -n /bin/systemctl enable --now $SERVICE_NAME
 
-  # ESPERA ATE 20s pelo is-active (o 'sleep 3' antigo julgava cedo demais: um
-  # bridge que demora pra abrir o Telegram era dado como morto, e um bridge que
-  # morre no segundo 5 era dado como vivo).
-  LEON_SUBIU=0
-  for _i in $(seq 1 20); do
-    if sudo -n /bin/systemctl is-active $SERVICE_NAME >/dev/null 2>&1; then LEON_SUBIU=1; break; fi
+  # So conta como no ar com 8 leituras seguidas (28/12): quem cai e volta em laco aparece ativo por
+  # instantes, e a tela dizia INSTALADO COM SUCESSO com o bot mudo.
+  LEON_SUBIU=0; _vivo=0
+  for _i in $(seq 1 40); do
+    if sudo -n /bin/systemctl is-active $SERVICE_NAME >/dev/null 2>&1; then _vivo=$((_vivo + 1)); else _vivo=0; fi
+    [ "$_vivo" -lt 8 ] || { LEON_SUBIU=1; break; }
     sleep 1
   done
 
@@ -4941,7 +4954,7 @@ if [ "$MOCK_MODE" != "1" ]; then
     # Nao deixa /etc com uma unit que so produz erro: o root que espera devolve
     # a que estava antes (trap dele); aqui so o motivo em portugues simples.
     echo "" >&2
-    echo "O LEON nao subiu em 20 segundos." >&2
+    echo "O LEON nao ficou no ar: ele nao sobe, ou sobe e cai." >&2
     echo "Motivo provavel (ultimas linhas do log):" >&2
     sudo -n /usr/bin/journalctl -u $SERVICE_NAME -n 200 --no-pager 2>/dev/null | tail -n 12 >&2 || true
     echo "" >&2

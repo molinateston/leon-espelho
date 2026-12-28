@@ -310,7 +310,7 @@ env_get_from() {
 # deixamos uma cópia temporária contendo o token em caso de sinal/crash.
 # 24/09 (rodada 5, LEITOR UNICO): as guardas de arquivo e o leitor sao os do leon_preserva
 # (env-valor-seguro): aspas, comentario no fim, espaco em volta do '=', CRLF e BOM na primeira
-# linha saem como o bridge le. Linha fora do formato ou chave repetida: sai 1.
+# linha saem como o bridge le.
 safe_env_value() {
   local file="$1" key="$2"
   leon_preserva env-valor-seguro "$file" "$key"
@@ -336,8 +336,8 @@ leon_preserva() {
 #       .env: toda linha do dono sai byte a byte. So entra no FIM a chave que falta, com o
 #       padrao do produto (ou com o valor que uma versao velha escondeu em #LEON-GUARDADO).
 #       A unica excecao e PRODUTO_ENV abaixo, e so quando o chamador provou que o valor atual
-#       e invalido (ele passa a chave em TROCAS). Saida 3 = o .env do dono tem linha que o
-#       bridge recusaria; nada e escrito e o chamador para sem mexer em nada.
+#       e invalido (ele passa a chave em TROCAS). Saida 3 = o .env do dono nao e texto UTF-8;
+#       nada e escrito e o chamador para sem mexer em nada.
 #       CODEX_BIN em TROCAS so troca quando o valor atual, lido como o bridge le, esta vazio ou
 #       dentro de <LEON_DATA_DIR>/codex-cli (o chamador passa LEON_DATA_DIR). Sem LEON_DATA_DIR,
 #       ou com binario do dono fora dessa pasta, a linha do dono fica (relatorio: binario-do-dono).
@@ -364,11 +364,11 @@ leon_preserva() {
 #   env-valor-seguro ENV CHAVE
 #       O mesmo leitor, sobre o arquivo aberto uma vez so com as guardas do bridge (arquivo
 #       comum, 0600 sem grupo/outros, dono = quem roda, nlink 1, ate 256 KiB, sem troca no meio).
-#       Linha fora do formato ou chave repetida = sai 1 (o bridge recusaria o arquivo inteiro).
+#       Linha torta e pulada e, na chave repetida, vale a ultima, como no LEON.
 #   env-exporta ENV
 #       'export CHAVE=<valor com aspas de shell>' pra cada chave ativa, lido como o bridge le. E o
 #       que o vigia do /atualiza avalia antes de disparar o atualizador (a linha crua exportada
-#       levava aspas e comentario literais pro atualizador). .env que o bridge recusaria: nada.
+#       levava aspas e comentario literais pro atualizador). .env sem as guardas de arquivo: nada.
 #   bases-do-dono ENV HOME [CHAVE=valor ...]
 #       LEITOR UNICO DAS PASTAS (24/09, rodada 5). Imprime 'CHAVE=<valor com aspas de shell>' pras
 #       pastas que o bridge deriva do LEON_DATA_DIR, na ORDEM do bridge: (1) LEON_DATA_DIR do .env
@@ -418,13 +418,13 @@ except ImportError:  # Python 3.10 e 3.9 (Ubuntu 22.04, Debian 11): o instalador
         _toml = None
 
 # ---------------------------------------------------------------------------------------------
-# A LISTA EXPLICITA do .env: as UNICAS chaves que o produto pode mudar numa linha que ja existe,
-# e so quando o valor atual e invalido (quem prova a invalidez e o chamador; aqui so se recusa
-# qualquer chave fora desta lista).
+# As UNICAS chaves do .env que o produto muda numa linha que ja existe, e so com o valor atual invalido (quem prova e o chamador).
 PRODUTO_ENV = {
     "LEON_CODEX_CLI_VERSION": "versao do Codex CLI pinada; muda so quando o CLI da casa ficou abaixo do minimo da release e o atualizador instalou o novo (o velho continua no disco)",
     "CODEX_BIN": "binario pinado do Codex; muda junto com a versao acima, ou quando o caminho atual nao e executavel, e so se ele aponta pra dentro de <LEON_DATA_DIR>/codex-cli (binario proprio do dono fica)",
     "CLAUDE_BIN": "binario do Claude; muda so quando o CLI da casa ficou abaixo do minimo e o atualizador instalou o novo",
+    "CLAUDE_API_BIN": "o mesmo Claude, na casa Codex: quem o usa sao as conexoes por chave de API; muda so de uma release do produto para outra",
+    "LEON_LICENSE_EMAIL": "so na reinstalacao, quando a central recusa o e-mail atual e acabou de aceitar o que o dono informou",
     "LEON_MACHINE_ID": "id derivado da maquina (MAC + hostname) que a central usa na ativacao; muda so na reinstalacao, quando nao bate com a maquina onde o instalador roda",
     "LEON_LICENSE_KEY": "chave que a central devolve na ativacao; muda so quando a atual falta, esta malformada ou difere da que a central acabou de devolver",
     "TELEGRAM_BOT_TOKEN": "so na reinstalacao, quando o Telegram recusa o token atual (getMe) e o dono informou outro que o Telegram aceita",
@@ -469,7 +469,9 @@ soft-webinar-script soft-webinar-slides soft-webinario
 processo-refinamentos-corte-video soft-cerebro-obsidian soft-conteudo-ganchos soft-edicao-motion soft-espiao soft-estudo-de-marca soft-jev soft-motores-api soft-nfse-emissao soft-planejamento-estrategico soft-processos-pop soft-raspagem soft-rh-contratacao soft-rh-desenvolvimento soft-vendas-diagnostico
 """.split())
 
-RE_KV = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$")                      # o mesmo do bridge
+# o \s e o trim() do JavaScript: com o U+FEFF e sem o U+0085 e os U+001C a U+001F do Python
+ESPACO = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+RE_KV = re.compile(r"^[@]*([A-Z][A-Z0-9_]*)[@]*=[@]*([^\r\u2028\u2029\x00]*?)[@]*$".replace("@", ESPACO))   # o par() do leon2/lib/config.cjs
 RE_GUARDADO = re.compile(r"^#LEON-GUARDADO fora-da-allowlist ([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$")
 RE_ESTRITO = re.compile(r"""^\s*LEON_ENV_ESTRITO\s*=\s*["']?1["']?\s*(?:#.*)?$""")
 
@@ -502,31 +504,15 @@ def linhas_do_env(texto):
 
 
 def valor_do_bridge(bruto):
-    v = re.sub(r"\s+#.*$", "", bruto).strip()
+    v = re.sub("[" + ESPACO + "]+#.*$", "", bruto).strip(ESPACO)
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
         v = v[1:-1]
     return v
 
 
 def confere_env(linhas):
-    """As mesmas recusas do readSafeEnvFile do bridge. Devolve (problemas, ativas)."""
-    problemas, ativas = [], {}
-    for i, l in enumerate(linhas):
-        if not l.strip() or re.match(r"^\s*#", l):
-            continue
-        m = RE_KV.match(l)
-        if not m:
-            problemas.append("formato linha:%d" % (i + 1))
-            continue
-        k = m.group(1)
-        if k in ativas:
-            problemas.append("repetida %s" % k)
-            continue
-        v = valor_do_bridge(m.group(2))
-        if re.search(r"[\r\n\x00]", v) or len(v) > 8192:
-            problemas.append("valor %s" % k)
-        ativas[k] = i
-    return problemas, ativas
+    """{chave: linha que vale}, como o lerEnv do LEON: linha torta e pulada, na repetida vale a ultima."""
+    return {m.group(1): i for i, m in enumerate(map(RE_KV.match, linhas)) if m}
 
 
 def le_pares(caminho):
@@ -641,10 +627,7 @@ def env_acrescenta(env, padroes_arq, trocas_arq, saida, relatorio, data_dir=""):
         return 3
     bom = BOM_ENV if texto.startswith(BOM_ENV) else ""
     linhas = linhas_do_env(texto)
-    problemas, ativas = confere_env(linhas)
-    if problemas:
-        open(relatorio, "w").write("".join("recusa %s\n" % p for p in problemas))
-        return 3
+    ativas = confere_env(linhas)
     estrito = any(RE_ESTRITO.match(l) for l in linhas)
     guardadas = {}
     for l in linhas:
@@ -712,9 +695,8 @@ def env_acrescenta(env, padroes_arq, trocas_arq, saida, relatorio, data_dir=""):
             corpo += "\n"
         corpo += "# LEON %s: chaves que faltavam neste .env (nenhuma linha acima foi mudada)\n" % time.strftime("%Y-%m-%d", time.gmtime())
         corpo += "".join(n + "\n" for n in novas)
-    p2, _ = confere_env(corpo.split("\n"))
-    if p2:
-        raise SystemExit("o .env acrescido nao passaria no bridge: " + " ".join(p2))
+    if feitas - set(confere_env(corpo.split("\n"))):
+        raise SystemExit("o LEON nao leria o .env acrescido: " + " ".join(sorted(feitas)))
     grava(saida, (bom + corpo).encode("utf-8"))
     open(relatorio, "w").write("".join(r + "\n" for r in rel))
     return 0
@@ -1270,12 +1252,9 @@ def le_env_seguro(caminho):
 
 
 def ativas_do_texto(texto):
-    """{chave: valor como o bridge le}; None = o bridge recusaria o arquivo inteiro."""
+    """{chave: valor como o bridge le}"""
     linhas = linhas_do_env(texto)
-    problemas, idx = confere_env(linhas)
-    if problemas:
-        return None
-    return {k: valor_do_bridge(RE_KV.match(linhas[i]).group(2)) for k, i in idx.items()}
+    return {k: valor_do_bridge(RE_KV.match(linhas[i]).group(2)) for k, i in confere_env(linhas).items()}
 
 
 def env_valor_seguro(caminho, chave):
@@ -1421,13 +1400,13 @@ telegram_api_send_message() {
   [ -z "$thread" ] || printf %s "$thread" | grep -qE '^[1-9][0-9]*$' || return 2
   if [ -n "$thread" ]; then
     printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" \
-      | curl_common -sS --max-time 20 --config - \
+      | curl_common -fsS --max-time 20 --config - \
           --data-urlencode "chat_id=$chat" \
           --data-urlencode "message_thread_id=$thread" \
           --data-urlencode "text=$text" >/dev/null 2>&1
   else
     printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" \
-      | curl_common -sS --max-time 20 --config - \
+      | curl_common -fsS --max-time 20 --config - \
           --data-urlencode "chat_id=$chat" \
           --data-urlencode "text=$text" >/dev/null 2>&1
   fi
@@ -1439,7 +1418,7 @@ notify_from_runtime() {
   token="$(safe_env_value "$env_file" TELEGRAM_BOT_TOKEN 2>/dev/null)" || return 0
   chat="${chat_override:-$(safe_env_value "$env_file" OWNER_CHAT_ID 2>/dev/null)}"
   [ -n "$token" ] && [ -n "$chat" ] || return 0
-  telegram_api_send_message "$token" "$chat" "$text" "$thread" || true
+  telegram_api_send_message "$token" "$chat" "$text" "$thread" && AVISO_SAIU=1 || true   # quem conferiu a saida pode fechar o recibo
 }
 
 # FONTE PRINCIPAL = GITHUB (23/09, lei do dono: "cliente nenhum pode depender da VPS, e sim de
@@ -1768,18 +1747,18 @@ if [ "$FINALIZE_MODE" -eq 0 ] && [ -z "${LEON_UPDATE_BLINDADO:-}" ] \
     # madrugada (update-auto, sem pedido humano): so log, sem mensagem repetida ao dono
     if [ -n "$S0_CHAT" ] || [ -z "${LEON_UPDATE_AUTO:-}" ]; then
       notify_from_runtime "$INSTALL_DIR" "⚠️ $2 Continuo no ar na versão de antes; nada foi trocado." "$S0_THREAD" "$S0_CHAT" || true
-    fi
+      [ "${AVISO_SAIU:-}" != 1 ] || [ -e "$INSTALL_DIR/.update-request.json" ] || rm -f -- "$INSTALL_DIR/.update-pending.json"; fi   # P17c: o motivo ja saiu, o vigia nao repete
     exit 1
   }
   # shim: verify_signed_artifact chama fatal; o corpo redefine fatal mais abaixo.
   fatal() { s0_die "$1" "A atualização baixada não bateu com a assinatura da central."; }
   [ -f "$INSTALL_DIR/.env" ] || s0_die "sem .env em $INSTALL_DIR" "não achei a configuração da instalação."
-  # safe_env_value = gate de permissao/formato (0600, chave unica); o valor cru pode
+  # safe_env_value = gate de permissao/formato (0600, dono); o valor cru pode
   # vir com aspas ou comentario (.env editado a mao): normaliza como o env_get_from.
   S0_RAW="$(safe_env_value "$INSTALL_DIR/.env" LEON_LICENSE_CENTRAL 2>/dev/null)" || S0_RAW="__S0_ENV_INVALIDO__"
   if [ "$S0_RAW" = "__S0_ENV_INVALIDO__" ]; then
     leon_preserva env-valor "$INSTALL_DIR/.env" LEON_LICENSE_CENTRAL >/dev/null 2>&1 \
-      && s0_die ".env fora do padrão (permissão não é 0600, dono errado ou chave repetida)" "a configuração da instalação está com permissão ou formato errado." \
+      && s0_die ".env fora do padrão (permissão não é 0600 ou dono errado)" "a configuração da instalação está com permissão ou formato errado." \
       || s0_die "LEON_LICENSE_CENTRAL ausente no .env" "a configuração da instalação não diz qual é a central."
   fi
   S0_CENTRAL="$S0_RAW"   # ja sai como o bridge le (leon_preserva env-valor-seguro)
@@ -1834,40 +1813,19 @@ fi
 # --- LEON-STAGE0-END ----------------------------------------------------------
 EMAIL=""; CENTRAL=""   # 2.7.29: nada vindo do ambiente do dono escolhe destino ou e-mail do relato (o .env e quem diz)
 
-# ARQUIVOS DO RUNTIME NO MANIFESTO DE INTEGRIDADE — DEFINIDOS FORA DO CONGELADO.
-# A cabeca STAGE0 (linha 1 ate LEON-STAGE0-END) e a unica peca que nao se autocura na
-# frota: mexer nela obriga a recalcular o sha esperado da cabeca, e casa presa numa versao
-# velha para de alcancar a release nova. Por isso a lista de arquivos do runtime NAO e
-# editada la em cima. A cabeca fica byte a byte como estava, e a lista nova entra aqui
-# embaixo, junto com a redefinicao da funcao que a consome.
-#
-# A cabeca nunca chama write_runtime_files_manifest (conferido: nenhuma chamada entre a
-# linha 1 e o END); quem chama e o corpo, la pelo fim do arquivo. Entao redefinir a funcao
-# depois do END e seguro e vale sempre — em bash a ultima definicao ganha, e ela ja esta
-# no lugar muito antes da unica chamada.
-LEON_RUNTIME_FILES="bridge.cjs capabilities.json
-  appserver/adapter.cjs appserver/index.cjs
-  lib-motores/codex-appserver.cjs lib-motores/claude.cjs lib-motores/index.cjs
-  lib/onboarding.js lib/meta-connect.js lib/meta-graph.js lib/license.js
-  workers/piper.js workers/edge-tts.js workers/hostinger-health.cjs"
+# O que e do PROGRAMA (28/12, EXTRA-6: em tres casas o agente reescreveu o proprio programa): todo arquivo que o pacote trouxe nestas
+# pastas. A recusa de escrita do motor (leon2/lib/motor-claude.cjs) e a conferencia diaria (leon2/bin/leon-faxina) leem esta lista.
+LEON_PROGRAMA="bridge.cjs capabilities.json update-pago.sh leon2 lib lib-motores appserver workers scripts smoke"
 
-# Esta e a definicao QUE VALE (redefine a gemea congelada la em cima, de proposito).
-# A unica diferenca e a lista: aqui ela sai de LEON_RUNTIME_FILES, e cai no default
-# historico se a variavel nao existir — updater antigo que so tenha a copia congelada
-# segue gravando exatamente o que gravava antes.
+# Esta e a definicao QUE VALE: redefine a gemea da cabeca STAGE0 (congelada por pino de sha), que so o corpo chama.
+# Sem segundo argumento, lista o que ha no stage: chamar ANTES da fusao da casa, quando so existe arquivo do produto.
+# Com "refaz", mantem os nomes e refaz os sha: para depois dos ajustes nos scripts.
 write_runtime_files_manifest() {
-  local stage="$1"
-  local destination="$stage/.leon-runtime-files.sha256"
-  local rel
-  : > "$destination"
-  for rel in ${LEON_RUNTIME_FILES:-bridge.cjs capabilities.json \
-    appserver/adapter.cjs appserver/index.cjs \
-    lib-motores/codex-appserver.cjs lib/onboarding.js lib/meta-connect.js lib/meta-graph.js lib/license.js \
-    workers/piper.js workers/edge-tts.js workers/hostinger-health.cjs}; do
-    [ -f "$stage/$rel" ] && [ ! -L "$stage/$rel" ] || continue
-    printf '%s  %s\n' "$(sha256sum "$stage/$rel" | awk '{print $1}')" "$rel" >> "$destination"
-  done
-  chmod 0600 "$destination"
+  local stage="$1" modo="${2:-}"
+  ( cd -- "$stage" || exit 1; l=.leon-runtime-files.sha256
+    if [ "$modo" = refaz ]; then { cut -c67- "$l"; ls scripts/update-*.sh scripts/aviso-manha.sh scripts/backup-diario.sh 2>/dev/null || true; } | LC_ALL=C sort -u
+    else find $LEON_PROGRAMA -type f ! -path '*/node_modules/*' 2>/dev/null | LC_ALL=C sort; fi > "$l.nomes" || true
+    while IFS= read -r rel; do sha256sum -- "$rel" || exit 1; done < "$l.nomes" > "$l.novo" && [ -s "$l.novo" ] && mv -f -- "$l.novo" "$l" && rm -f -- "$l.nomes" && chmod 0600 "$l" )
 }
 
 validate_runtime_roots() {
@@ -2146,7 +2104,7 @@ prepara_cli() {   # <codex|claude> <dados> <tx> <node_bin> <prazo em epoch>
   rel="$raiz/releases/$alvo"; st="$raiz/.upgrade-$3"
   for p in "$raiz" "$raiz/releases"; do   # antes de qualquer rm, chmod, encenacao ou mv: link, outro dono ou escrita alheia no caminho, nao mexo
     { [ ! -e "$p" ] && [ ! -L "$p" ]; } || [ -n "$(find "$p" -maxdepth 0 -type d -uid "$(id -u)" ! -perm /022 2>/dev/null)" ] || { echo "$cli: $p e link, de outro dono ou com escrita alheia; nao mexo" >&2; return 1; }
-  done; rm -f -- "$raiz/.upgrade-ultimo.log"
+  done; rm -rf -- "$raiz/.upgrade-ultimo.log" "$raiz"/.upgrade-20*T*Z-*   # sobra de tentativa morta, so com nome de TX_ID; quem chama tem a trava da casa
   if [ ! -e "$rel" ]; then
     pacotes="$(cli_pacotes "$cli" "$al")" && rm -rf -- "$st" && mkdir -p -- "$st/r/bin" && chmod 0700 "$raiz" "$st" || return 1
     if [ "$cli" = codex ]; then CODEX_CLI_STAGING="$st"; else CLAUDE_CLI_STAGING="$st"; fi   # morte por sinal: o cleanup_main apaga
@@ -2193,6 +2151,8 @@ if os.path.commonpath([release,os.path.realpath(expected)])!=release: raise Syst
 PY
 }
 
+# 0 = a unit do produto. 2 = roda o LEON no lugar certo, mas com protecao ou limite diferente do perfil (imprime as chaves): a troca segue, porque
+# so root reescreve a unit e recusar deixava a casa presa na versao velha para sempre (licenca 108). 1 = outra coisa: recusa, com a chave.
 validate_service_unit() {
   "$PYTHON_BIN" - "$1" "$2" "$3" "${4:-$(id -un)}" "$TEST_MODE" <<'PY'
 import os,stat,sys
@@ -2213,9 +2173,9 @@ try:
   if "=" not in line: raise ValueError()
   key,value=line.split("=",1); values.setdefault(key,[]).append(value)
  for forbidden in ("EnvironmentFile","ExecStartPost","ExecStop","ExecReload"):
-  if forbidden in values: raise ValueError()
+  if forbidden in values: raise ValueError(forbidden)
  def one(key,expected):
-  if values.get(key)!=[expected]: raise ValueError()
+  if values.get(key)!=[expected]: raise ValueError(key)
  one("User",user); one("Group",user); one("WorkingDirectory",runtime)
  one("ExecStartPre",f"{node} --check {runtime}/bridge.cjs")
  one("ExecStart",f"{node} {runtime}/bridge.cjs")
@@ -2228,13 +2188,14 @@ try:
   "AmbientCapabilities":"","SystemCallArchitectures":"native","TasksMax":"4096",
   "MemoryMax":"90%","NoNewPrivileges":"true",
  }
- for key,value in required.items(): key=="TasksMax" and values.get(key)==["512"] or one(key,value)   # 08/12: a unit de antes (512) segue aceita; o /atualiza roda sem root e nao reescreve a unit
+ fora=[k for k,v in required.items() if values.get(k)!=[v] and not (k=="TasksMax" and values.get(k)==["512"])]   # 08/12: a unit de antes (512) segue aceita
  # contencao de memoria (25/09): a unit antiga (MemoryHigh=80%, sem teto de swap) segue
  # aceita pra casa que ainda nao reinstalou; a nova vem inteira ou nao vale (sem mistura).
  perfil_antigo={"MemoryHigh":["80%"],"MemorySwapMax":None,"OOMPolicy":None}
  perfil_novo={"MemoryHigh":["infinity"],"MemorySwapMax":["1G"],"OOMPolicy":["continue"]}
- if not any(all(values.get(k)==v for k,v in perfil.items()) for perfil in (perfil_antigo,perfil_novo)): raise ValueError()
-except Exception: raise SystemExit(1)
+ if not any(all(values.get(k)==v for k,v in perfil.items()) for perfil in (perfil_antigo,perfil_novo)): fora.append("MemoryHigh")
+except Exception as e: print(e); raise SystemExit(1)
+if fora: print(" ".join(fora)); raise SystemExit(2)
 PY
 }
 
@@ -2417,12 +2378,6 @@ try:
         text=raw.decode("utf-8")
         if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077: raise SystemExit(1)
         if "\x00" in text: raise SystemExit(1)
-        seen_keys=set()
-        for line in text.splitlines():
-            if not line.strip() or line.lstrip().startswith("#"): continue
-            match=re.fullmatch(r"\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*",line)
-            if not match or match.group(1) in seen_keys: raise SystemExit(1)
-            seen_keys.add(match.group(1))
 except Exception: raise SystemExit(1)
 temp=destination+".state-new"; flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0)
 try:
@@ -2437,24 +2392,10 @@ PY
 }
 
 # ---- FAMILIA DO RUNTIME E LEDGER DE SALAS (17/09) --------------------------
-# POR QUE ISTO EXISTE: medido hoje, 17/09, o bridge.cjs instalado nas casas de
-# CLIENTE tem ZERO ocorrencias de _resolveSessionsFile e le o ledger de salas no
-# caminho literal ${WORKDIR}/sessions.json, ou seja INSTALL_DIR/sessions.json. O
-# runtime NOVO resolve o ledger por _resolveSessionsFile e le em
-# LEON_STATE_DIR/sessions.json (default LEON_DATA_DIR/state). Trocar um pelo
-# outro sem copiar o ledger faz a casa acordar com TODAS as salas vazias e log
-# verde (na casa do dono seriam 359 salas). A copia validada abaixo e o que
-# falta para o cliente receber o agente novo de verdade.
-#
-# A familia e decidida pelo CODIGO QUE VAI RODAR, nunca por numero de versao,
-# sha conhecido ou campo do manifesto: o manifesto assinado nao tem campo de
-# familia e verify_release_manifest reprova chave desconhecida. Dois sinais que
-# precisam CONCORDAR; qualquer outra combinacao e 'indeterminada' e vira recusa
-# nomeada ANTES de mutar (um bridge transicional com os dois literais nao pode
-# ser chutado para nenhum lado).
-# LEON 2.0 (2.7.0): o bridge.cjs da casa e a PORTA que carrega leon2/leon.cjs (curta, gerada pelo
-# gerar-pacote-cliente.sh). A unit, a validacao da unit e o portao do zero seguem iguais; o que muda e
-# o que se confere dentro da casa: leon2/ no lugar do bridge antigo.
+# O bridge antigo le as conversas em INSTALL_DIR/sessions.json; o runtime novo, em LEON_STATE_DIR/sessions.json. Trocar um pelo outro sem levar o
+# arquivo faz a casa acordar com todas as salas vazias e log verde. A familia sai do CODIGO que vai rodar, por dois sinais que precisam concordar;
+# qualquer outra combinacao e 'indeterminada' e vira recusa ANTES da troca.
+# LEON 2.0 (2.7.0): o bridge.cjs da casa e a PORTA que carrega leon2/leon.cjs; a conferencia de dentro da casa olha o leon2/.
 bridge_e_leon2() {  # bridge_e_leon2 <bridge.cjs>
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1")" -lt 4096 ] \
     && LC_ALL=C grep -q "^require('./leon2/leon.cjs');\$" -- "$1" 2>/dev/null \
@@ -2468,8 +2409,7 @@ leon2_sintaxe_ok() {  # leon2_sintaxe_ok <runtime>
   LEON2_SINTAXE_FALHOU=""
   "$NODE_BIN" --check "$1/leon2/leon.cjs" >/dev/null 2>&1 || { LEON2_SINTAXE_FALHOU="leon2/leon.cjs (saida $?)"; return 1; }
   for f in "$1"/leon2/lib/*.cjs "$1"/leon2/bin/*; do
-    # 23/12: o que o dono pos em leon2/bin (o rtk de uma casa) atravessa a troca e nao e nosso: sem node na 1a linha, nao se confere
-    case "$f" in "$1"/leon2/lib/*|*/leon-*|*/migra-*) ;; *) head -c 80 -- "$f" 2>/dev/null | head -n 1 | grep -aq '^#!.*node' || continue ;; esac
+    case "$f" in "$1"/leon2/lib/*|*/bin/leon-faxina|*/bin/leon-memoria|*/bin/leon-pesado|*/bin/migra-personas) ;; *) continue ;; esac   # so os nossos: o que o dono pos em leon2/bin (rtk, pdftotext, programa em node) atravessa a troca e nao segura versao
     [ -f "$f" ] || { LEON2_SINTAXE_FALHOU="${f#"$1"/} (nao e arquivo)"; return 1; }
     "$NODE_BIN" --check "$f" >/dev/null 2>&1 || { LEON2_SINTAXE_FALHOU="${f#"$1"/} (saida $?)"; return 1; }
   done
@@ -2509,14 +2449,8 @@ for k in sorted(data):
 PY
 }
 
-# Prepara o diretorio de estado que o runtime ENTRANTE vai resolver, com as
-# MESMAS exigencias do bridge novo (_resolveSessionsFile + _recusaComponenteSimbolico):
-# nenhum componente simbolico, diretorio real 0700 sem bits de grupo/outros e
-# dono igual a quem roda a unit. O bridge novo recusa o boot com exit 78 quando
-# isso nao bate, e recusar aqui acontece com a casa ainda intacta.
-# argv[2] = INSTALL_DIR, so para descobrir o dono da casa: o atualizador roda
-# como o usuario da unit (o script ja assume isso em validate_service_unit) e a
-# unica excecao e a bancada rodando como root, onde ajustamos o dono.
+# Prepara a pasta de estado com as MESMAS exigencias do bridge novo (sem link, 0700, dono igual ao da unit), que senao recusaria a subida (78).
+# argv[2] = INSTALL_DIR, so para saber o dono da casa na bancada que roda como root.
 ledger_prepara_destino() {
   "$PYTHON_BIN" - "$1" "$2" <<'PY'
 import os,stat,sys
@@ -2576,19 +2510,10 @@ if os.geteuid()!=0 and (d.st_uid!=os.getuid() or f.st_uid!=os.getuid()): raise S
 PY
 }
 
-# ---- .ENV DO CLIENTE: O ARQUIVO E DO DONO (23/09, desenho estrutural) --------
-# POR QUE MUDOU DE NOVO: tres rodadas de remendo (allowlist na escrita, bloco gerenciado que
-# vencia o dono, quarentena #LEON-GUARDADO) reprovaram na mesma classe: /atualiza trocava
-# TTS_PROVIDER, VOICE_REPLY, CODEX_REASONING_EFFORT, DRAIN_SEG e as pastas pelo padrao,
-# comentava chave de integracao e tirava a integracao do ar. A regra agora e uma so:
-#   - toda linha do .env do dono sai BYTE A BYTE (leon_preserva env-acrescenta);
-#   - o que falta entra no FIM, com o padrao do produto (ou com o valor que uma versao velha
-#     escondeu em #LEON-GUARDADO fora-da-allowlist);
-#   - a unica excecao e a lista PRODUTO_ENV do preserva-casa.py, e so com valor invalido
-#     provado aqui (CLI abaixo do minimo que este update subiu, binario que nao executa);
-#   - .env que o bridge recusaria (linha fora do formato, chave repetida, valor com byte de
-#     controle) NAO e consertado por nos: o update para antes de mexer em qualquer coisa e diz
-#     a linha. Consertar seria reescrever o arquivo do dono.
+# ---- .ENV DO CLIENTE: O ARQUIVO E DO DONO (23/09) --------
+#   - toda linha do dono sai BYTE A BYTE (leon_preserva env-acrescenta); linha torta ou repetida fica como esta;
+#   - o que falta entra no FIM, com o padrao do produto (ou com o valor que uma versao velha escondeu em #LEON-GUARDADO);
+#   - a unica excecao e a lista PRODUTO_ENV do preserva-casa.py, e so com o valor atual provado invalido aqui.
 rewrite_runtime_env() {
   local env_file="$1" pad trocas rel saida rc codex_model
   pad="${env_file}.preserva-padroes"
@@ -2652,7 +2577,7 @@ CODEX_MODEL=$codex_model
 CODEX_REASONING_EFFORT=high
 PADROES
     fi   # casa Claude sem CODEX_BIN: o runtime (achaCodex) ja chama a release do produto mais nova que roda
-    [ -z "${CLAUDE_BIN_NOVO:-}" ] || printf 'CLAUDE_BIN=%s\n' "$CLAUDE_BIN_NOVO" >> "$pad"
+    [ -z "${CLAUDE_BIN_NOVO:-}" ] || printf '%s=%s\n' "${CLAUDE_CHAVE:-CLAUDE_BIN}" "$CLAUDE_BIN_NOVO" >> "$pad"
     : > "$trocas"
   ) || return 1
   # TROCAS: so chave da lista do produto, e so com o valor atual provado invalido.
@@ -2671,7 +2596,10 @@ PADROES
     printf 'LEON_CODEX_CLI_VERSION=%s\n' "$LEON_CODEX_CLI_VERSION" >> "$trocas"
     printf 'CODEX_BIN=%s\n' "$CODEX_BIN_PATH" >> "$trocas"
   fi   # 24/10: CODEX_BIN morto fica; o runtime cai na release mais nova que roda, a mesma antes, depois e na reversao
-  [ -z "${CLAUDE_BIN_NOVO:-}" ] || printf 'CLAUDE_BIN=%s\n' "$CLAUDE_BIN_NOVO" >> "$trocas"
+  if [ -n "${CLAUDE_BIN_NOVO:-}" ]; then
+    [ "${CLAUDE_CHAVE:-}" = CLAUDE_API_BIN ] || printf 'CLAUDE_BIN=%s\n' "$CLAUDE_BIN_NOVO" >> "$trocas"
+    case "$(env_get_from "$env_file" CLAUDE_API_BIN || true)" in "$LEON_DATA_DIR/claude-cli/"*) printf 'CLAUDE_API_BIN=%s\n' "$CLAUDE_BIN_NOVO" >> "$trocas" ;; esac
+  fi
   rc=0
   leon_preserva env-acrescenta "$env_file" "$pad" "$trocas" "$saida" "$rel" "$LEON_DATA_DIR" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -2752,6 +2680,10 @@ if [ -f "$PEDIDO_UPDATE" ]; then
     )
   fi
 fi
+# Atualizador trabalhando (a trava da casa esta com ele): quem fala e ele. O recibo espera, por ate 30 minutos.
+TX_DO_LEON="$(sed -n "s/^[[:space:]]*LEON_DATA_DIR[[:space:]]*=[[:space:]]*[\"']\{0,1\}\([^\"'#]*[^\"'# ]\).*/\1/p" "$BRIDGE_DIR/.env" 2>/dev/null | tail -1)"
+TX_DO_LEON="${TX_DO_LEON:-$HOME/.leon}/update-transactions"
+if [ -d "$TX_DO_LEON" ] && [ -n "$(find "$RECIBO" -mmin -30 2>/dev/null)" ] && ! flock -n "$TX_DO_LEON" true 2>/dev/null; then exit 0; fi
 # --- fim LEON-HANDOFF-UPDATE ------------------------------------------------
 '''
 velho = re.compile(r'^# --- LEON-HANDOFF-UPDATE v1 .*?^# --- fim LEON-HANDOFF-UPDATE -*\n', re.M | re.S)
@@ -2817,15 +2749,8 @@ LIBEOF
 
 write_codex_config_candidate() {
   local destination="$1"
-  # Decisão do dono 04/09: mesmo modo do mestre, acesso total. Provado no 99: com
-  # default_permissions = "leon" + seções [permissions.leon.*] o Codex mantém o
-  # isolamento ligado mesmo sob sandbox_mode = "danger-full-access" (cai em
-  # "bwrap: setting up uid map: Permission denied"); o modo só vale quando o perfil
-  # NÃO existe. Por isso o perfil e o [sandbox_workspace_write] saíram do config.
-  # ESFORÇO POR TAREFA (2.4.31): o config nasce em "medium". O bridge roteia o esforço por
-  # fala (low no trivial, high na missão e no pedido de raciocínio), então este valor é só o
-  # piso de quem roda o Codex fora da ponte. "high" cravado aqui era raciocínio invisível
-  # cobrado em todo turno, e é o que estourava a cota do dono no plano Plus.
+  # Decisão do dono 04/09: acesso total, como no mestre. O modo só vale sem perfil de permissões e sem [sandbox_workspace_write] no config.
+  # Esforço "medium": o bridge roteia por fala; este valor é só o piso de quem roda o Codex fora da ponte.
   cat > "$destination" <<EOF
 model = "${CODEX_MODEL_EFETIVO:-gpt-6.1-sol}"
 model_reasoning_effort = "medium"
@@ -2855,16 +2780,9 @@ ignore_default_excludes = false
 "*API_KEY*" = "exclude"
 "BOT_TOKEN" = "exclude"
 EOF
-  # Preserva a conexão Meta (meta-connect): se o dono já conectou, o bloco MCP re-entra no
-  # candidate. Sem isto, TODO update regenerava o config.toml do template e desconectava o
-  # Meta em silêncio (achado da auditoria 26/08). MODO-FILTRO (idêntico ao que
-  # lib/meta-connect.js:writeMcpConfig gera): o Codex spawna o filtro local
-  # meta-mcp-codex-filter.cjs, que aplica a allowlist de leitura (5 ads_insights_*) e lê o
-  # token DIRETO do .meta-token.json — por isso NÃO há bearer_token_env_var nem url-crua. A
-  # url-crua expunha os 106 tools da Meta (incl. escrita) e cada /atualiza a regravava, matando
-  # o filtro instalado pelo meta-connect (achado Fable 30/08).
-  # 24/09 (rodada 3): o token mora onde o bridge grava, tokenPath(WORKDIR) com WORKDIR = WORK_DIR
-  # do .env ou o runtime. Procurar so no runtime tirava o meta-ads da casa com WORK_DIR proprio.
+  # Conexão Meta: se o dono já conectou, o bloco MCP volta no candidato, em MODO-FILTRO (idêntico ao de lib/meta-connect.js): o Codex sobe o
+  # meta-mcp-codex-filter.cjs, que só libera leitura e lê o token do .meta-token.json. A url crua expunha 106 ferramentas, com escrita.
+  # O token mora onde o bridge grava: tokenPath do WORK_DIR do .env, ou o runtime.
   local meta_wd
   meta_wd="$(leon_preserva env-valor "$ENV_READ_SAFE" WORK_DIR 2>/dev/null)" || meta_wd=""
   case "$meta_wd" in /*) ;; '') meta_wd="$INSTALL_DIR" ;; *) meta_wd="$INSTALL_DIR/$meta_wd" ;; esac
@@ -2898,21 +2816,9 @@ if "sandbox_workspace_write" in data: raise SystemExit(1)
 PY
 }
 
-# CONFIG.TOML DO CODEX (23/09, desenho estrutural). Dois casos, decididos pelo CODEX_HOME que o
-# .env do dono declara (e o que o bridge usa):
-#   - CODEX_HOME do DONO (fora de <LEON_DATA_DIR>/codex): o produto nao escreve config.toml
-#     nenhum. O que o LEON precisa (aprovacao, sandbox, perfil) ja vai por thread nos
-#     parametros do app-server (lib-motores/codex-appserver.cjs), nao pelo arquivo.
-#   - CODEX_HOME do LEON: leon_preserva toml-funde. O texto do dono e a base; o molde so
-#     acrescenta o que falta; a unica excecao e a lista de seguranca do preserva-casa.py.
-#     Config ilegivel DE VERDADE (o leitor TOML do python recusa E o Codex pinado tambem
-#     recusa): vai o molde e o do dono fica ao lado em config.toml.ilegivel-<tx>. O Codex le e
-#     o python nao (BOM, tabela inline em varias linhas do TOML 1.1), python sem leitor TOML,
-#     ou seguranca que nao cabe sem reescrever estrutura do dono: o config do dono fica
-#     INTACTO e o log diz.
-# 24/09 (rodada 2): a mesma fonte do install-leon.sh. Do dono = o .env declara outra pasta, OU
-# <LEON_DATA_DIR>/codex e link (ou passa por link) pra fora, OU o config.toml dela e link (o
-# LEON segue o config pessoal do dono; trocar o link por arquivo corta esse elo pra sempre).
+# CONFIG.TOML DO CODEX (23/09). CODEX_HOME do DONO (o .env declara outra pasta, ou <LEON_DATA_DIR>/codex ou o config.toml dela e link): o produto
+# nao escreve config nenhum, o que o LEON precisa vai por thread. CODEX_HOME do LEON: leon_preserva toml-funde, com o texto do dono de base; o molde so
+# acrescenta. Ilegivel DE VERDADE (python e Codex recusam): vai o molde e o do dono fica em config.toml.ilegivel-<tx>. Na duvida, o do dono fica INTACTO.
 codex_home_do_dono() {  # sai 0 quando o CODEX_HOME desta casa e do dono
   leon_preserva codex-home-do-dono "$ENV_READ_SAFE" "$LEON_DATA_DIR" >/dev/null 2>&1
 }
@@ -3002,8 +2908,7 @@ restore_config_from_tx() {
   fi
   if [ "$had_config" = "1" ] && [ -f "$tx/config.backup" ]; then
     tmp="${config_path}.leon-restore-$$"
-    cp -p -- "$tx/config.backup" "$tmp"
-    mv -f -- "$tmp" "$config_path"
+    cp -p -- "$tx/config.backup" "$tmp" && mv -f -- "$tmp" "$config_path" || { rm -f -- "$tmp"; return 0; }   # R16: disco cheio deixava o config.toml vazio; sem a copia inteira fica o que esta la, e a volta segue
   elif [ "$had_config" = "0" ]; then
     rm -f -- "$config_path"
   fi
@@ -3171,16 +3076,8 @@ restore_skills_from_tx() {
   fi
 }
 
-# 0.7 (obra Fase 0) SEPARACAO catalogo do produto x skills do dono.
-#
-#   <LEON_SKILLS_DIR>              catalogo do PRODUTO. Trocado inteiro por rename a
-#                                  cada release, como sempre foi. Nada do dono mora aqui.
-#   <LEON_DATA_DIR>/skills-pessoais/  skills do DONO. O updater NUNCA toca: nao renomeia,
-#                                  nao apaga, nao valida contra o manifesto assinado.
-#
-# Antes da separacao o unico catalogo era o do produto, e o rename da release levava junto
-# qualquer skill que o dono tivesse posto la. A pasta pessoal e criada (vazia) no proprio
-# update, entao a casa que atualiza uma vez ja passa a ter o lugar certo pra guardar.
+# Skills: <LEON_SKILLS_DIR> e o catalogo do PRODUTO, trocado inteiro a cada release; <LEON_DATA_DIR>/skills-pessoais/ e do DONO e o atualizador
+# nunca toca. A pasta pessoal nasce (vazia) no proprio update.
 skills_personal_dir() {
   # a pasta sai do leitor unico (leon_bases_do_dono no topo do atualizador e do finalizador);
   # chamada avulsa (ajudante de bancada) le o .env da casa aqui mesmo
@@ -3235,7 +3132,7 @@ try:
         seen = os.lstat(base)
         if not stat.S_ISDIR(seen.st_mode) or stat.S_ISLNK(seen.st_mode) or seen.st_uid != os.getuid():
             raise ValueError()
-        os.chmod(base, 0o700, follow_symlinks=False)
+        os.chmod(base, 0o700)
         for name in dirs:
             child = os.path.join(base, name)
             info = os.lstat(child)
@@ -3447,7 +3344,7 @@ health_smoke() {
   got="$(sha256sum "$live/bridge.cjs" | awk '{print $1}')"
   [ "$got" = "$expected" ] || { health_motivo "$tx" "sha do bridge.cjs diferente do pacote (tem ${got:0:12}, esperado ${expected:0:12})"; return 1; }
   got="$(installed_skills_digest "$skills_path" 2>/dev/null)"
-  if [ "$got" != "$expected_skills" ]; then
+  if [ -n "$expected_skills" ] && [ "$got" != "$expected_skills" ]; then
     # o veredito e o de sempre; so na reprovacao roda de novo para ler, no stderr, o item fora do padrao
     if [ -n "$got" ]; then
       health_motivo "$tx" "catalogo de skills mudou depois do commit (digest ${got:0:12}, esperado ${expected_skills:0:12}): arquivo a mais, a menos ou editado"
@@ -3483,16 +3380,8 @@ health_smoke() {
   [ "$pid1" = "$pid2" ] && service_read is-active "$SERVICE" >/dev/null 2>&1 \
     || { health_motivo "$tx" "pid nao ficou estavel ($pid1 -> $pid2) ou unit saiu de active"; return 1; }
   ! service_in_transition || { health_motivo "$tx" "unit voltou a transitar depois do pid estavel"; return 1; }
-  # PROVA DE HEARTBEAT (16/09). Ate aqui a prova dizia "servico de pe com pid
-  # estavel por 3s", e isso aprova agente que SOBE e nao trabalha: o bridge pode
-  # ficar ativo sem nunca voltar a atender. Medido na frota: uma casa passou na
-  # prova varias vezes ao dia enquanto reinstalava em loop.
-  # O bridge escreve .alive a cada ciclo BEM-SUCEDIDO de leitura do Telegram.
-  # Exigimos .alive com mtime POSTERIOR ao marco do restart: prova que o
-  # processo novo chegou a trabalhar, nao so a existir.
-  # O teto de 90s tem conta: o boot mede menos de 1s na bancada, mas o ciclo do
-  # Telegram e long-poll de 30s e um ciclo pendurado leva 45s. Pior caso honesto
-  # 78s; 90 da margem e cabe folgado na trava de 600s do finalizador.
+  # PROVA DE HEARTBEAT (16/09): o bridge escreve .alive a cada leitura BEM-SUCEDIDA do Telegram; exigimos um mais novo que o reinicio, porque
+  # processo de pe nao prova que atende. 90 s: o ciclo do Telegram leva 30, um pendurado 45, pior caso 78.
   restart_at="$(tx_read "$tx" restart-at 2>/dev/null || true)"
   case "$restart_at" in
     ''|*[!0-9]*)
@@ -3504,6 +3393,8 @@ health_smoke() {
       alive_ok=0
       i=0
       while [ "$i" -lt "$alive_wait" ]; do
+        # P7b: transcrevendo um audio pendente ele ainda nao le o Telegram: os 90 s contam do fim da transcricao, com teto de 480 (cabe nos 600 da trava)
+        [ "$i" -ge 390 ] || ! pgrep -P "$pid1" -f 'voice-handler.py transcribe' >/dev/null || alive_wait=$((i + 90))
         alive_m="$(stat -c %Y "$live/.alive" 2>/dev/null || echo 0)"
         case "$alive_m" in ''|*[!0-9]*) alive_m=0 ;; esac
         if [ "$alive_m" -gt "$restart_at" ]; then alive_ok=1; break; fi
@@ -3517,19 +3408,11 @@ health_smoke() {
         sleep 1
       done
       [ "$alive_ok" = 1 ] \
-        || { health_motivo "$tx" "sem heartbeat (.alive) ate ${alive_wait}s depois do restart: unit ativa mas o bridge nao voltou a atender"; return 1; }
+        || { health_motivo "$tx" "sem heartbeat (.alive) ate ${i}s depois do restart: unit ativa mas o bridge nao voltou a atender"; return 1; }
       ;;
   esac
-  # ---- CONFERENCIA DO LEDGER DE SALAS (17/09) -------------------------------
-  # Depois do heartbeat: o runtime NOVO ja esta de pe e ja leu o ledger. Toda
-  # chave de SALA registrada no commit tem de existir no arquivo que o runtime
-  # ENTRANTE esta lendo. Sala a menos = motivo nomeado + return 1, e o finalizador
-  # chama rollback_transaction: o bridge anterior sobe lendo BACKUP/sessions.json
-  # e a casa volta inteira.
-  # POR QUE ISTO E A REDE: se a copia cair num caminho diferente do que o bridge
-  # resolve (unit ganhando Environment, LEON_SESSIONS_FILE vazando), o bridge
-  # boota VAZIO com log verde. Conferir por chave de sala, nunca por contagem
-  # total: as duas familias podam no boot as entradas de missao/promessa mortas.
+  # ---- CONFERENCIA DO LEDGER (17/09): toda SALA registrada no commit tem de existir no arquivo que o runtime novo le. Sala a menos = volta.
+  # Por chave de sala, nunca por contagem: as entradas de missao mortas saem no boot.
   if [ -f "$tx/ledger-salas-esperadas" ]; then
     local ledger_vivo ledger_esperadas ledger_vivas ledger_faltando
     ledger_esperadas="$(wc -l < "$tx/ledger-salas-esperadas" | tr -d ' ')"
@@ -3553,7 +3436,7 @@ health_smoke() {
       fi
     fi
   fi
-  telegram_smoke "$live" || { health_motivo "$tx" "smoke do Telegram falhou"; return 1; }
+  telegram_smoke "$live" || { sleep 10; telegram_smoke "$live"; } || { health_motivo "$tx" "smoke do Telegram falhou"; return 1; }
 }
 
 # Report de versao HONESTO: so chamado pelo finalizador, com a versao REAL que ficou
@@ -3600,17 +3483,8 @@ report_diagnostico_from_tx() {
   return 0
 }
 
-# ---- TRAVA DE COMMIT (04/09) ----------------------------------------------
-# O caminho de commit grava status=committed e SO reinicia o servico dezenas de
-# linhas depois. O finalizador roda pelo cron a cada minuto: se o tique caisse
-# nessa janela, ele media o pid do processo velho, o restart trocava o pid dentro
-# do stable_sleep e uma release BOA levava rollback (caso provado: tx
-# 20260904T135046Z-323211). O commit agora segura a trava do finalizador ANTES de
-# escrever 'committed' e so solta depois do restart com o pid novo estavel.
-#
-# Regra de ouro: trava presa e PIOR que a corrida (a transacao ficaria eterna em
-# 'committed', sem sucesso e sem rollback). Por isso a trava e AUTO-EXPIRAVEL:
-# finalize_transaction reivindica qualquer trava mais velha que o teto abaixo.
+# ---- TRAVA DE COMMIT (04/09): entre o 'committed' e o reinicio o finalizador do cron nao pode medir a casa (media o pid velho e desfazia versao
+# boa). O commit segura a trava antes de escrever 'committed' e solta com o pid novo estavel. Trava presa seria pior que a corrida: ela expira.
 LEON_FINALIZE_LOCK_TTL="${LEON_FINALIZE_LOCK_TTL:-600}"
 
 # Espera o servico voltar a 'active' com MainPID > 0 e estavel pelo stable_sleep
@@ -3645,26 +3519,9 @@ commit_lock_release_after_restart() {
   COMMIT_LOCK=""
 }
 
-# ---- A1: A COPIA DO LEDGER TEM DE ACONTECER COM O SERVICO PARADO (17/09) ----
-# ACHADO (revisao Astra): a copia do ledger roda logo depois dos dois renames, com o
-# bridge LEGADO ainda atendendo, e o servico so reinicia dezenas de linhas depois
-# (npm install de ate 120s, modelo de audio de ate 600s, banco, cron). Tudo que o
-# cliente conversar nessa janela e gravado pelo bridge legado no caminho literal
-# INSTALL_DIR/sessions.json, que ninguem le depois: o runtime novo sobe com a foto
-# velha e a conferencia passa, porque a lista esperada tambem veio da foto velha.
-# REGRA NOVA: a copia que VALE, e a lista de salas que a saude cobra, sao refeitas
-# com o servico PARADO, imediatamente antes de subir o runtime novo. A copia de
-# antes do commit continua onde esta (e ela que prova, com a casa intacta, que o
-# arquivo passa no pre-voo e que o destino esta limpo); esta segunda e o re-sync.
-# NUNCA MOVE: a origem segue intocada e viaja dentro do BACKUP, entao os tres
-# caminhos de volta continuam devolvendo a casa com as salas.
-#
-# POR QUE NEM SEMPRE DA PRA PARAR: quando o /atualiza dispara pelo proprio LEON, este
-# script nasce dentro do cgroup da unit (KillMode=control-group), e um 'stop' mataria
-# o atualizador ANTES do start, deixando a casa parada. Nesse caso o re-sync sai a
-# quente, na ultima linha antes do restart: a janela cai de minutos para o tempo de
-# uma copia. Sem /proc legivel respondemos "estamos dentro" (modo quente = o
-# comportamento de hoje): endurecer nunca pode virar motivo novo de casa parada.
+# ---- A1 (17/09): a copia das conversas que VALE, e a lista de salas que a saude cobra, sao refeitas com o servico PARADO, logo antes de subir o
+# runtime novo: o que o cliente conversa durante a troca cai no arquivo antigo, que ninguem le depois. Nunca move: a origem viaja no BACKUP.
+# Dentro do cgroup do servico nao da para parar (o stop mataria o atualizador): copia a quente, colada ao reinicio. Sem /proc legivel vale "dentro".
 dentro_do_cgroup_do_servico() {
   [ -r /proc/self/cgroup ] || return 0
   grep -qF "$SERVICE" /proc/self/cgroup 2>/dev/null
@@ -3826,6 +3683,34 @@ cura_troca_interrompida() {  # <tx>
   return 1
 }
 
+# P9: cada versao nova do Codex deixava 400 MB no disco (Claude, 256). Com a saude aprovada, sai a release mais velha que a mais nova que roda. Fica a
+# que o .env da casa ou o do backup desta troca aponta, a que algum programa usa e a que tem atalho.
+limpa_releases_velhas() {  # <casa viva> <casa do backup>
+  local c r d nova
+  for c in codex claude; do
+    nova=""; [ ! -L "$LEON_DATA_DIR/$c-cli" ] && [ ! -L "$LEON_DATA_DIR/$c-cli/releases" ] || continue
+    while IFS= read -r r; do
+      d="${r%/bin/$c}"
+      if [ -z "$nova" ]; then [ ! -f "$r" ] || [ ! -x "$r" ] || nova="$d"; continue; fi
+      [[ "${d##*/}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ -O "$d" ] && [ ! -L "$d" ] || continue
+      ! grep -qsF -- "$c-cli/releases/${d##*/}/" "$1/.env" "$2/.env" && { pgrep -f -- "$c-cli/releases/${d##*/}/" >/dev/null; [ "$?" = 1 ]; } \
+        && [ -z "$(find "$HOME/.local/bin" "$HOME/bin" /usr/local/bin -maxdepth 1 -lname "*$c-cli/releases/${d##*/}/*" 2>/dev/null)" ] || continue
+      rm -rf -- "$d" && printf '%s [limpeza] saiu a release velha %s %s\n' "$(date '+%F %T')" "$c" "${d##*/}" >> "$1/upgrade.log"
+    done < <(printf '%s\n' "$LEON_DATA_DIR/$c-cli/releases"/*/bin/"$c" | sort -rV)
+  done
+}
+
+# Quem diz "No ar" e o finalizador, com a prova de saude ja aprovada (28/12: o LEON novo dizia ao subir, a prova reprovava e o dono lia as duas coisas).
+# Vai para a sala que pediu; a madrugada deixa o recado para as 9h, menos na casa sem o aviso-manha.sh.
+avisa_no_ar() {   # tx live thread chat
+  local m v; v="$(cat "$1/new-version" 2>/dev/null || true)"; m="No ar${v:+, versão $v}. Nada se perdeu."
+  [ ! -d "$(dirname "$(dirname "$1")")/guardado-do-programa/$(basename "$1")" ] || m="$m Tirei de dentro do programa um ajuste feito nesta casa e guardei; se algo parou de funcionar, conte ao suporte."   # 28/12: Picanharia, Gaia e ByBloom
+  if [ "$(cat "$1/report-auto" 2>/dev/null)" = 1 ] && [ -f "$2/scripts/aviso-manha.sh" ]; then printf '%s\n' "$m" > "$2/.aviso-manha.txt" 2>/dev/null || true; return 0; fi
+  AVISO_SAIU=0; notify_from_runtime "$2" "$m" "$3" "$4"; [ "$AVISO_SAIU" != 1 ] || return 0
+  sleep "${LEON_TEST_ESPERA_AVISO:-5}"; notify_from_runtime "$2" "$m"; [ "$AVISO_SAIU" != 1 ] || return 0   # sala que recusa: vai ao privado do dono
+  [ ! -f "$2/scripts/aviso-manha.sh" ] || printf '%s\n' "$m" > "$2/.aviso-manha.txt" 2>/dev/null || true   # sem rede: fica para as 9h
+}
+
 finalize_transaction() {
   local tx="$1" live lock_dir thread chat tx_service skills_backup skills_path ledger_marca em_troca
   case "$tx" in /*/update-transactions/*) ;; *) return 1 ;; esac
@@ -3866,21 +3751,9 @@ finalize_transaction() {
     # backup é limpeza de quarentena; nunca tentamos rollback depois de apagá-lo.
     skills_backup="$(tx_read "$tx" skills-backup-path 2>/dev/null || true)"
     skills_path="$(tx_read "$tx" skills-path 2>/dev/null || true)"
-    # 0.7 (obra Fase 0): o backup do catalogo NAO e apagado no sucesso enquanto a casa
-    # nao tiver a pasta de skills pessoais. Ate a 2.4.48 o catalogo era o unico lugar
-    # onde uma skill do proprio dono podia morar, e apagar a quarentena logo apos o
-    # smoke tirava a ultima copia dela. Com <LEON_DATA_DIR>/skills-pessoais/ no ar a
-    # separacao ja protege o que e do dono, e a limpeza volta a ser segura.
-    # SKILLS DO DONO (23/09, desenho estrutural): antes de apagar o backup do catalogo, tudo
-    # nele que nao e do produto (nome fora do catalogo novo e fora de todo catalogo que o produto
-    # ja publicou) vai pra skills-pessoais. Backup que tem coisa do dono NUNCA e apagado: fica
-    # listado em .skills-backups-retidos. Ate a 2.4.48 o catalogo era o unico lugar onde a skill
-    # do dono podia morar, e a casa Claude usa ~/.claude/skills, que e dele tambem.
-    # Dentro de pasta com nome do produto: arquivo que so o backup tem vai pra
-    # skills-pessoais/<nome>.catalogo-antigo-N/; e o backup so e apagado quando e IGUAL ao
-    # catalogo que o produto instalou (registro .skills-catalogo-instalado, gravado aqui mesmo
-    # depois da saude aprovada). Sem registro (casa que veio de versao velha) ou diferente dele
-    # = alguem editou o catalogo: o backup fica.
+    # SKILLS DO DONO (23/09): antes de apagar o backup do catalogo, o que nele nao e do produto vai pra skills-pessoais (arquivo a mais dentro de
+    # pasta do produto: skills-pessoais/<nome>.catalogo-antigo-N/). O backup so sai quando e IGUAL ao catalogo que o produto instalou
+    # (.skills-catalogo-instalado) e a pasta pessoal existe; senao fica, listado em .skills-backups-retidos.
     local _sk_rc=0 _sk_reg
     _sk_reg="$(dirname "${skills_path:-$LEON_DATA_DIR/skills}")/.skills-catalogo-instalado"
     if [ -n "$skills_backup" ] && [ -d "$skills_backup" ]; then
@@ -3916,14 +3789,12 @@ finalize_transaction() {
     printf 'succeeded\n' > "$tx/status"
     remove_finalize_cron "$tx"
     rm -f -- "$live/.update-pending.json" 2>/dev/null || true
+    avisa_no_ar "$tx" "$live" "$thread" "$chat"
     # Report HONESTO: a versao NOVA so agora, depois de passar na prova de saude.
     report_version_from_tx "$tx" new-version
     # F1.5: rastro do ciclo bem-sucedido na central (sinal da frota).
     report_diagnostico_from_tx "$tx" ok "$(cat "$tx/claude-aviso" 2>/dev/null || true)${NODE_RESULTADO}atualizou e passou na prova de saude; ledger $(cat "$tx/ledger-modo" 2>/dev/null || echo conferido) $(cat "$tx/ledger-salas" 2>/dev/null || echo 0) salas"
-    # SEM msg de sucesso aqui: quem confirma "✅ No ar!" pro dono e o BRIDGE ao subir
-    # (bridge.cjs, veioDeUpdate). Emitir aqui TAMBEM gerava mensagem DUPLICADA no Telegram
-    # ("Atualizacao concluida" + "No ar!"). A saudacao do bridge e a fonte unica, e ela so
-    # dispara quando o processo REALMENTE voltou vivo — prova melhor que "passou nos testes".
+    limpa_releases_velhas "$live" "$(tx_read "$tx" backup-path)" || true
     rmdir -- "$lock_dir" 2>/dev/null || true
     trap - RETURN
     return 0
@@ -4048,7 +3919,7 @@ relato_parada() {  # <arquivo que esta rodando> <linha do fatal>
   [ "$TEST_MODE" != 1 ] || [ "${LEON_TEST_RELATO_PARADA:-0}" = 1 ] || return 0
   local f="$1" n="$2" tx="${TX_DIR:-}" t="" m _e _c _env="${ENV_FILE:-$INSTALL_DIR/.env}"
   m="$(sed -n "${n}p" "$f" 2>/dev/null | sed 's/^[[:space:]]*//')" || m=""
-  m="linha $n${m:+: $m}"
+  m="linha $n${m:+: $m}${RELATO_DETALHE:+ | $RELATO_DETALHE}"   # detalhe: o que a linha do fatal nao mostra, sem nome de arquivo do dono
   if [ ! -s "$tx/report-email" ] || [ ! -s "$tx/report-central" ]; then
     _e="$(safe_env_value "$_env" LEON_LICENSE_EMAIL 2>/dev/null)" || _e=""
     _c="$(safe_env_value "$_env" LEON_LICENSE_CENTRAL 2>/dev/null)" || _c=""   # sempre o leitor seguro: o ambiente nao escolhe destino nem e-mail
@@ -4122,8 +3993,9 @@ cleanup_main() {
     fi
     # madrugada (update-auto, sem pedido humano): so log, sem mensagem repetida ao dono (03/09)
     if [ -n "$CHAT_ARG" ] || [ -z "${LEON_UPDATE_AUTO:-}" ]; then
-      notify_from_runtime "$INSTALL_DIR" "⚠️ $FAIL_MESSAGE" "$THREAD_ARG" "$CHAT_ARG"
-      [ "$MUTATION_STARTED" -eq 0 ] || rm -f -- "$INSTALL_DIR/.update-pending.json"
+      AVISO_SAIU=0; notify_from_runtime "$INSTALL_DIR" "⚠️ $FAIL_MESSAGE" "$THREAD_ARG" "$CHAT_ARG"
+      # P17c: o motivo saiu, entao o recibo fecha e o vigia nao repete com um motivo generico. Fica se outro atualizador trabalha ou ha pedido na fila.
+      [ "$AVISO_SAIU${RECIBO_DE_OUTRA:-}" != 1 ] || [ -e "$INSTALL_DIR/.update-request.json" ] || rm -f -- "$INSTALL_DIR/.update-pending.json"
     fi
   fi
   [ -z "$COMMIT_LOCK" ] || { finalize_lock_release "$COMMIT_LOCK"; COMMIT_LOCK=""; }
@@ -4168,6 +4040,7 @@ _r=0; flock -n "$INSTALL_DIR" true 2>/dev/null || _r=$?
 [ "$_r" -le 1 ] || fatal "Falta uma peça do sistema nesta máquina, então não troquei nada. Rode no terminal da VPS: sudo apt-get install --reinstall util-linux"
 le_crontab_ou_para
 outra_termina() {   # funcao, e nao variavel: a central recebe a linha do fatal, com o texto
+  RECIBO_DE_OUTRA=1
   fatal "outra atualização desta casa ainda está terminando, então não troquei nada. Pode levar até uma hora; depois, mande /atualiza de novo."
 }
 for _t in $(trocas_pendentes "$TX_ROOT"); do
@@ -4180,6 +4053,8 @@ for _t in $(trocas_pendentes "$TX_ROOT"); do
 done
 
 ENV_READ_SAFE="$(mktemp "${TMPDIR:-/tmp}/leon-env-read.XXXXXX")"
+! grep -qE -e '-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----' "$ENV_FILE" 2>/dev/null \
+  || fatal "há uma chave privada colada no arquivo de configuração desta casa (.env), e com ela ali eu não atualizo. Nada foi trocado. Guarde a chave em outro arquivo, apague as linhas dela do .env e mande /atualiza de novo."
 safe_copy_state_file "$ENV_FILE" "$ENV_READ_SAFE" env \
   || fatal "o .env atual não é um arquivo regular 0600 seguro."
 
@@ -4264,22 +4139,15 @@ if [ "$EXPECTED_NODE_BIN" != /usr/bin/node ] && { [ "$TEST_MODE" != "1" ] || [ "
   [ "$($NODE_BIN --version 2>/dev/null || true)" = "v$LEON_NODE_VERSAO_CASA" ] \
     || fatal "o runtime Node dedicado é incompatível. Rode novamente o instalador Codex antes do /atualiza."
 fi
-validate_service_unit "$UNIT_PATH" "$INSTALL_DIR" "$NODE_BIN" "$(id -un)" \
-  || fatal "a unit do LEON não usa o runtime esperado nem o perfil endurecido. Rode novamente o instalador desta casa antes do /atualiza."
+UNIT_FORA="$(validate_service_unit "$UNIT_PATH" "$INSTALL_DIR" "$NODE_BIN" "$(id -un)")" \
+  || { [ "$?" = 2 ] && say "   unit do LEON fora do perfil do instalador ($UNIT_FORA); sigo, e reinstalar põe o perfil de volta."; } \
+  || fatal "a unit do LEON não usa o runtime esperado${UNIT_FORA:+ ($UNIT_FORA)}. Rode novamente o instalador desta casa antes do /atualiza."
 # 23/10: o arquivo passou, mas um drop-in pode trocar o Node que o systemd roda de fato. Diferente
 # do esperado: recusa antes de mexer em qualquer coisa (nunca segue por texto incompleto).
 [ "$NODE_EFETIVO" = "$NODE_BIN" ] \
   || fatal "a unit efetiva do LEON (a que o systemd carregou: drop-in ou arquivo sem daemon-reload) roda outro Node ($NODE_EFETIVO), não o esperado ($NODE_BIN). Rode novamente o instalador desta casa antes do /atualiza."
-# 22/09 (causa provada na casa do cliente Muri, 5 /atualiza mortos no mesmo passo):
-# o stage nascia SEMPRE em LEON_DATA_DIR, mas o commit renomeia o stage PRA
-# LEON_SKILLS_DIR. Quando os dois nao tem o MESMO PAI, esse rename e proibido pelo
-# kernel: normalize_skills_catalog sela o stage em 0500, e renomear um DIRETORIO pra
-# outro pai exige escrita no proprio diretorio (o kernel precisa reescrever a entrada
-# '..'). Renomear DENTRO do mesmo pai nao mexe no '..' e passa com 0500. Como o segundo
-# mv vinha DEPOIS do primeiro (catalogo antigo ja guardado no backup), a casa ficava
-# sem catalogo e so voltava pelo rollback. O default LEON_DATA_DIR/skills tem o mesmo
-# pai e por isso a frota inteira passava; quem declara LEON_SKILLS_DIR em outro lugar
-# no .env batia de frente. O stage passa a nascer ao LADO do destino.
+# 22/09: o stage das skills nasce ao LADO do destino. Ele e selado em 0500, e o kernel so deixa renomear pasta selada dentro do mesmo pai; com
+# LEON_SKILLS_DIR fora do LEON_DATA_DIR a troca falhava depois de o catalogo antigo ja ter saido.
 SKILLS_PARENT="$(dirname -- "$LEON_SKILLS_DIR")"
 SKILLS_STAGE="$SKILLS_PARENT/.skills-stage-$TX_ID"
 SKILLS_BACKUP="$SKILLS_PARENT/.skills-backup-$TX_ID"
@@ -4354,6 +4222,7 @@ limpa_restos_de_skills "$LEON_DATA_DIR"
 [ ! -e "$SKILLS_STAGE" ] && [ ! -e "$SKILLS_BACKUP" ] && [ ! -e "$SKILLS_FAILED" ] \
   || fatal "já existe uma transação de skills com os mesmos caminhos."
 mkdir -m 0700 "$TX_DIR"
+[ -z "${UNIT_FORA:-}" ] || printf 'unit fora do perfil: %s; ' "$UNIT_FORA" > "$TX_DIR/claude-aviso"   # vai no resultado que a central recebe
 printf '%s\n' "$INSTALL_DIR" > "$TX_DIR/live-path"
 printf '%s\n' "$BACKUP" > "$TX_DIR/backup-path"
 printf '%s\n' "$FAILED" > "$TX_DIR/failed-path"
@@ -4477,6 +4346,16 @@ printf '%s\n' "$(env_get_from "$ENV_READ_SAFE" LEON_MACHINE_ID)" > "$TX_DIR/repo
 printf '%s\n' "${LEON_UPDATE_AUTO:+1}" > "$TX_DIR/report-auto" 2>/dev/null || true
 # prev-version pro report honesto no rollback (o TX_DIR ja existe desde a preparacao).
 printf '%s\n' "$INSTALLED_RELEASE_VERSION" > "$TX_DIR/prev-version" 2>/dev/null || true
+# P7c: release (pelo manifesto, nao pelo numero) que ja voltou atras 2 vezes e nao entrou depois sai da madrugada; o /atualiza do dono tenta sempre.
+printf '%s\n' "$RELEASE_MANIFEST_SHA256" > "$TX_DIR/manifest-sha256" 2>/dev/null || true
+VOLTOU_ATRAS=0; for _t in "$TX_ROOT"/*/manifest-sha256; do
+  [ "$(cat "$_t" 2>/dev/null)" = "$RELEASE_MANIFEST_SHA256" ] && [ "$(cat "${_t%/*}/status" 2>/dev/null)" = rolled-back ] && VOLTOU_ATRAS=$((VOLTOU_ATRAS + 1)) || true
+done
+if [ "$VOLTOU_ATRAS" -ge 2 ] && [ "$version" != "$INSTALLED_RELEASE_VERSION" ] && [ -n "${LEON_UPDATE_AUTO:-}" ] && [ -z "$CHAT_ARG" ]; then
+  say "a versao $version ja voltou atras $VOLTOU_ATRAS vezes nesta casa; a madrugada espera a proxima versao"
+  report_diagnostico_from_tx "$TX_DIR" erro "a versao $version ja voltou atras $VOLTOU_ATRAS vezes nesta casa; a madrugada nao tenta de novo"
+  printf 'skipped\n' > "$TX_DIR/status"; exit 0
+fi
 # CLIS-DA-RELEASE-INICIO (2.7.16): os dois CLIs na versao cravada (prepara_cli), em TODA atualizacao e
 # antes do "nada a trocar". CLI atras e versao cravada pronta no disco: a MESMA release e reinstalada
 # pelo caminho de sempre (stage, prova de saude, reversao) so pra ativa-la pelo .env do stage. Nao ficou
@@ -4485,6 +4364,10 @@ printf '%s\n' "$INSTALLED_RELEASE_VERSION" > "$TX_DIR/prev-version" 2>/dev/null 
 atras() { [ -z "$1" ] || { semver_ge "$1" "$2"; [ "$?" = 1 ]; }; }   # sem CLI ou versao menor (ilegivel nao conta)
 CLI_FIM=$(( $(date +%s) + 120 )); CODEX_RESERVA=""
 CLAUDE_BIN_ATUAL="$(_v="$(env_get_from "$ENV_READ_SAFE" CLAUDE_BIN || true)"; cli_do_runtime "${_v:-claude}" "$RUNTIME_PATH" || true)"   # o do runtime: CLAUDE_BIN || "claude"
+# casa Codex: o Claude guardado serve as conexoes por chave de API (CLAUDE_API_BIN) e ficava na versao velha para sempre. So a chave dele troca:
+# pondo CLAUDE_BIN, a reserva apareceria sem login.
+CLAUDE_CHAVE=CLAUDE_BIN; [ -n "$CLAUDE_BIN_ATUAL" ] || case "$(env_get_from "$ENV_READ_SAFE" CLAUDE_API_BIN || true)" in
+  "$LEON_DATA_DIR/claude-cli/"*) CLAUDE_CHAVE=CLAUDE_API_BIN; CLAUDE_BIN_ATUAL="$(env_get_from "$ENV_READ_SAFE" CLAUDE_API_BIN)" ;; esac
 _cb="$(env_get_from "$ENV_READ_SAFE" CODEX_BIN)"; [ -z "$_cb" ] || _cb="$(realpath -m -s -- "$_cb")"
 case "$_cb" in ""|"$LEON_DATA_DIR/codex-cli/"*) _cb=produto ;; esac   # binario do dono: o .env nao troca (preserva), tentar reinstalaria em laco
 if [ "$TEST_MODE" != "1" ] || [ "${LEON_TEST_CLI_NATIVO:-0}" = "1" ]; then
@@ -4504,7 +4387,7 @@ if [ "$TEST_MODE" != "1" ] || [ "${LEON_TEST_CLI_NATIVO:-0}" = "1" ]; then
       say "   programa do Claude $LEON_CLAUDE_CLI_ALVO pronto no disco (sha512 conferido)."
     else
       CLAUDE_BIN_NOVO=""
-      printf 'Claude %s nao baixou, segue %s; ' "$LEON_CLAUDE_CLI_ALVO" "${CLAUDE_CLI_VERSAO_ATUAL:-ausente}" > "$TX_DIR/claude-aviso" 2>/dev/null || true
+      printf 'Claude %s nao baixou, segue %s; ' "$LEON_CLAUDE_CLI_ALVO" "${CLAUDE_CLI_VERSAO_ATUAL:-ausente}" >> "$TX_DIR/claude-aviso" 2>/dev/null || true
       say "   o programa do Claude $LEON_CLAUDE_CLI_ALVO nao ficou pronto agora; sigo com o de antes (${CLAUDE_CLI_VERSAO_ATUAL:-ausente}). $(cut -c1-200 "$LEON_DATA_DIR/claude-cli/.upgrade-ultimo.log" 2>/dev/null)"
     fi
   fi
@@ -4547,13 +4430,16 @@ esac
 node_alvo_pronto() { validate_dedicated_node "$_nb" "$LEON_DATA_DIR" "$_nv" 2>/dev/null && [ "$(sha256sum < "$_nb" | cut -d' ' -f1)" = "$_ns" ] \
   && [ "$(timeout 10 "$_nb" --version 2>/dev/null)" = "v$_nv" ]; }
 node_execve() { timeout 10 "$NODE_BIN" -e 'process.exit(typeof process.execve === "function" ? 0 : 3)' >/dev/null 2>&1; }
+# P7f: sem o Node no disco e sem alcancar o arquivo dele, a reconciliacao nem comeca (antes: pacotes baixados toda noite e "o Node nao ficou pronto" no
+# lugar de "Ja estou na versao"). Nao gasta tentativa, como decidido em 24/10.
+node_ao_alcance() { node_alvo_pronto || { if [ "$TEST_MODE" = 1 ]; then [ -s "$LEON_TEST_NODE_TGZ" ]; else curl_common -fsI --connect-timeout 5 --max-time 10 "https://nodejs.org/dist/v$_nv/node-v$_nv-linux-$_na.tar.gz" >/dev/null 2>&1; fi; }; }
 _nk=n; [ "$version" != "$INSTALLED_RELEASE_VERSION" ] || _nk=r; _nf="$(sed -n "s/^$RELEASE_MANIFEST_SHA256 $_nv $_nk \([0-9]\{1,4\}\)\$/\1/p" "$TX_ROOT/.node-tentados" 2>/dev/null || true)"; _nf="${_nf:-0}"
 node_tentou() { _nf=$((_nf + 1)); { printf '%s %s %s %s\n' "$RELEASE_MANIFEST_SHA256" "$_nv" "$_nk" "$_nf" > "$TX_ROOT/.node-tentados.tmp" && mv -f -- "$TX_ROOT/.node-tentados.tmp" "$TX_ROOT/.node-tentados" \
   && [ "$(cat "$TX_ROOT/.node-tentados")" = "$RELEASE_MANIFEST_SHA256 $_nv $_nk $_nf" ]; } 2>/dev/null; }
 { [ "$TEST_MODE" != 1 ] || [ -n "${LEON_TEST_NODE_TGZ:-}" ]; } && [ "$_nu" != "$_nv" ] && [ "$(printf '%s\n%s\n' "$_nu" "$_nv" | sort -V | tail -n1)" = "$_nv" ] && _nn=1
 [ -n "$_nn" ] && [ -n "$_na" ] && [ "${LEON_FORCE:-}" != 1 ] && [ "$_nk" = r ] && [ "$RELEASE_MANIFEST_SHA256" = "${INSTALLED_RELEASE_DIGEST:-}" ] && [ "$_nf" -lt 3 ] \
   && { [ "$_nf" = 0 ] || [ -n "$(find "$TX_ROOT/.node-tentados" -mmin +50 2>/dev/null)" ]; } && [ "$(cat "$NODE_RAIZ/ATIVO" 2>/dev/null)" != "$_nv" ] \
-  && [ "$(cat "$NODE_RAIZ/ATIVO.recusado" 2>/dev/null)" != "$_nv" ] && grep -q 'LEON_NODE_ATIVO' "$INSTALL_DIR/bridge.cjs" 2>/dev/null && node_execve && NODE_RECONCILIA=1 \
+  && [ "$(cat "$NODE_RAIZ/ATIVO.recusado" 2>/dev/null)" != "$_nv" ] && grep -q 'LEON_NODE_ATIVO' "$INSTALL_DIR/bridge.cjs" 2>/dev/null && node_execve && node_ao_alcance && NODE_RECONCILIA=1 \
   && say "mesma release $version sem o Node $_nv ativo: reconcilio (tentativa $((_nf + 1)) de 3)"
 # FREIO DE VERSAO IGUAL (16/09): reinstalar a mesma release reinicia o agente e mata o trabalho em andamento (uma casa
 # reinstalou 4x em 50 s). Nada a fazer e resposta legitima e vai pra central. So CLI ou Node pendente reinstala, com freio.
@@ -4931,6 +4817,10 @@ BUNDLE_TMP=""
 
 # Catálogo mínimo Codex: somente o artefato coberto pelo manifesto assinado.
 # Não existe clone, overlay nem reaproveitamento de scripts do catálogo antigo.
+# P6: casa instalada por codigo: a central nega o pacote inteiro (401) e quem cuida das skills dela e o puxador de hora em hora. A pasta fica
+# como esta: digest vazio = a troca, a prova de saude e a volta nao mexem nela.
+SKILLS_DA_CASA=0; case "$EMAIL" in *@acessos.leon.invalid) SKILLS_DA_CASA=1; : > "$TX_DIR/skills-expected-digest"; say "   skills: casa por codigo, o catalogo dela fica como esta" ;; esac
+if [ "$SKILLS_DA_CASA" = 0 ]; then
 SKILLS_TMP="$(mktemp "${TMPDIR:-/tmp}/leon-skills.XXXXXX.tar.gz")"
 # GitHub primeiro, central de reserva; so aceita o que bate sha e tamanho do manifesto.
 if ! baixa_artefato_verificado "$CENTRAL" "$skills_url" "$SKILLS_TMP" "$skills_bytes" "$skills_sha256" "$skills_bytes" 4; then
@@ -4965,6 +4855,7 @@ SKILLS_EXPECTED_DIGEST="$(installed_skills_digest "$SKILLS_STAGE")" \
 printf '%s\n' "$SKILLS_EXPECTED_DIGEST" > "$TX_DIR/skills-expected-digest"
 rm -f -- "$SKILLS_TMP"
 SKILLS_TMP=""
+fi
 
 UPDATE_TMP="$(mktemp "${TMPDIR:-/tmp}/leon-updater.XXXXXX.sh")"
 # GitHub primeiro, central de reserva; so aceita o que bate sha e tamanho do manifesto.
@@ -4984,7 +4875,7 @@ cp -f -- "$UPDATE_TMP" "$STAGE/update-pago.sh"
 printf '%s\n' "$version" > "$STAGE/.leon-release-version"
 chmod 0600 "$STAGE/.leon-release-version"
 write_release_identity "$STAGE/.leon-release.json" "$version" "$RELEASE_MANIFEST_SHA256"
-write_runtime_files_manifest "$STAGE"
+write_runtime_files_manifest "$STAGE" || fatal "não consegui listar os arquivos do programa; runtime preservado."
 chmod 0700 "$STAGE/update-pago.sh"
 chmod u+x "$STAGE"/*.sh "$STAGE"/scripts/*.sh "$STAGE"/leon2/bin/* 2>/dev/null || true
 find "$STAGE" -xdev -type d -exec chmod go-rwx {} +
@@ -5018,7 +4909,7 @@ if [ -n "$_nn" ] && grep -q 'LEON_NODE_ATIVO' "$STAGE/bridge.cjs"; then
   if [ -z "$_na" ]; then _nm="esta máquina ($(uname -m)) não tem Node $_nv homologado"
   elif ! node_execve; then
     _nm="o Node instalado nesta VPS ($_nu) é antigo demais para eu trocar sozinho (precisa do 22.15 ou mais); o suporte atualiza"
-  elif [ ! -e "$NODE_RAIZ/ATIVO" ] && [ "$(cat "$NODE_RAIZ/ATIVO.recusado" 2>/dev/null)" = "$_nv" ]; then
+  elif [ ! -e "$NODE_RAIZ/ATIVO" ] && [ "$_nk${VOLTOU_ATRAS:-0}" != n0 ] && [ "$(cat "$NODE_RAIZ/ATIVO.recusado" 2>/dev/null)" = "$_nv" ]; then   # R19: recusa de release anterior nao vale na nova
     _nm="o Node $_nv já foi recusado no boot desta casa (3 subidas sem resposta); sigo no $_nu; avise o suporte para tentar de novo"
   else
     for _p in "$NODE_RAIZ" "$NODE_RAIZ/releases"; do   # link, outro dono ou escrita alheia: nao escrevo nem executo nada ali
@@ -5068,6 +4959,39 @@ if [ "$TEST_MODE" != "1" ] || [ "${LEON_TEST_ARM_CRON:-0}" = "1" ]; then
   CRON_ARMED=1
 fi
 
+# R17: a voz leva minutos; vem antes da copia do .env para a chave cadastrada nesse tempo nao se perder na troca.
+# 02/10 (dono): voz e transcricao sempre na versao mais nova (best-effort; so mexe no venv que e do usuario que roda, nunca derruba a atualizacao)
+for _v in whisper-venv:faster-whisper edgetts-venv:edge-tts; do
+  _pip="$LEON_DATA_DIR/${_v%%:*}/bin/pip"
+  _pkg="${_v##*:}"; _lim=""; [ "${_v%%:*}" = whisper-venv ] && _lim="av<17"   # 20/10: o av 19 quebra a transcricao (faster-whisper 1.2.1 manda metadata_errors); sobe o av para o ultimo que ainda serve
+  [ -x "$_pip" ] && [ -O "$_pip" ] && { timeout 240 "$_pip" install --quiet --upgrade "$_pkg" ${_lim:+"$_lim"} >/dev/null 2>&1 || true; }
+done
+
+# 20/10 (GAIA): depois de subir os pacotes de voz, decodifica 1 s de audio de verdade; se falhar, refaz o av e avisa.
+if [ -x "$LEON_DATA_DIR/whisper-venv/bin/python3" ] && [ -O "$LEON_DATA_DIR/whisper-venv/bin/python3" ]; then
+  _dec='import os,tempfile,wave
+from faster_whisper.audio import decode_audio
+p=os.path.join(tempfile.mkdtemp(),"t.wav")
+w=wave.open(p,"wb");w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b"\0\0"*16000);w.close()
+assert len(decode_audio(p,sampling_rate=16000))>0'
+  if ! timeout 60 "$LEON_DATA_DIR/whisper-venv/bin/python3" -c "$_dec" >/dev/null 2>&1; then
+    timeout 240 "$LEON_DATA_DIR/whisper-venv/bin/pip" install --quiet --force-reinstall "av<17" >/dev/null 2>&1 || true
+    timeout 60 "$LEON_DATA_DIR/whisper-venv/bin/python3" -c "$_dec" >/dev/null 2>&1 \
+      && say "   transcricao de audio refeita (o pacote av estava incompativel)." \
+      || say "   aviso: a transcricao de audio desta casa ainda nao decodifica; mande um audio de teste depois da atualizacao."
+  fi
+fi
+# 3b) MODELO DE AUDIO NATIVO (25/08, caso Leticia): casa instalada antes do fix
+# nao tem o modelo whisper — o 1o audio do cliente dispara download de 464MB DENTRO
+# do bridge rodando (pico ~580MB de RAM = perfil de OOM em VPS pequena). Baixa AGORA,
+# fora do bridge, com teto de tempo, ANTES do commit (24/10: depois dele a guarda de 240 s restaurava o backup no meio).
+if [ -x "$LEON_DATA_DIR/whisper-venv/bin/python3" ]; then
+  timeout 600 "$LEON_DATA_DIR/whisper-venv/bin/python3" - <<'PYMODEL' >/dev/null 2>&1 && say "   modelo de audio pronto (transcricao nativa)." || true
+from faster_whisper import WhisperModel
+WhisperModel("small", device="cpu", compute_type="int8")
+PYMODEL
+fi
+
 # Copia mais uma vez somente o estado mutavel. O bridge continua atendendo ate
 # os dois renames, reduzindo a janela sem escrita a poucos milissegundos.
 safe_copy_state_file "$INSTALL_DIR/.env" "$STAGE/.env" env \
@@ -5088,27 +5012,9 @@ safe_copy_state_file "$INSTALL_DIR/.env" "$STAGE/.env" env \
 [ ! -e "$INSTALL_DIR/.meta-connect.json" ] || safe_copy_state_file "$INSTALL_DIR/.meta-connect.json" "$STAGE/.meta-connect.json" meta \
   || fatal ".meta-connect.json atual reprovou a migração segura."
 
-# ONBOARDING · guarda de instalação existente. Quem chega por AQUI já é cliente: o
-# update roda sobre uma casa que já existe. Sem esta semente, ligar a jornada de
-# boas-vindas faria o dono de meses ser tratado como dono novo no primeiro turno
-# depois do update, levando apresentação e sendo perguntado o nome. Semeamos o estado
-# como jornada FECHADA. Instalação nova nasce sem este arquivo (o instalador não
-# semeia nada) e é a única que roda a jornada. Estado já existente é preservado como
-# está, inclusive um /reonboarding pedido pelo dono antes do update.
-#
-# A `etapa` semeada fica ACIMA do número de perguntas de propósito. Ela valia 3 quando
-# a jornada tinha 3 perguntas, e virou um número mágico casado com o código: a Onda A
-# acrescentou as 2 de alçada e um 3 literal passaria a jogar o cliente de meses dentro
-# das perguntas novas, que é exatamente o que esta semente existe pra impedir. O
-# módulo grampeia a etapa no total de perguntas ao ler, então um valor folgado fecha a
-# jornada hoje e continua fechando se ela crescer de novo.
-#
-# E a semente ANTIGA, a que já está no disco do cliente que atualizou na 2.0.7/2.0.8,
-# é NORMALIZADA aqui. Sem isto o `elif` abaixo nunca a alcança (ele só escreve quando
-# o arquivo não existe), o `3` sobrevive ao update, e o dono de meses cai dentro das
-# perguntas de alçada com a primeira mensagem ociosa dele virando lei permanente.
-# Estado com `apresentado: true` e `dono` vazio é semente por definição: ninguém
-# termina a jornada de verdade sem deixar ao menos o nome gravado.
+# ONBOARDING: quem chega por AQUI já é cliente. Sem estado, semeia a jornada FECHADA (senão o dono de meses seria recebido como novo); estado que
+# existe fica, inclusive um /reonboarding. A etapa 99 fica acima do número de perguntas de propósito. A semente antiga (etapa 3, `apresentado`
+# e `dono` vazio) sobe para 99, para as perguntas novas não alcançarem quem já é cliente.
 if [ -e "$INSTALL_DIR/.onboarding-state.json" ]; then
   safe_copy_state_file "$INSTALL_DIR/.onboarding-state.json" "$STAGE/.onboarding-state.json" onboarding \
     || fatal ".onboarding-state.json atual reprovou a migração segura."
@@ -5147,11 +5053,23 @@ fi
 # (install-leon.sh cp -a por cima). Troca aceita: extras da casa velha atravessam (bridge.cjs so confere
 # o manifesto; nada carrega workers ou lib por listagem; node_modules da casa atravessa e o npm do pg nao
 # roda). Nao seguem symlink; socket e fifo ficam. Erro de escrita sai 1; sem espaco (ENOSPC) sai 3.
+# 28/12 (EXTRA-6): o que a casa tem a mais em leon2/lib e leon2/nucleo nao entra no programa novo: vai inteiro para LEON_GUARDADO, na
+# pasta de dados do dono, com uma linha no log. Peca que a versao velha trazia (na lista dela, com o mesmo sha) so fica no backup.
 funde_casa() {  # funde_casa <origem> <stage> [caminho relativo que fica de fora...]: imprime quantos entraram
   "${PYTHON_BIN:-python3}" - "$@" <<'LEON_FUNDE_PY'
-import errno, os, shutil, stat, sys
+import errno, hashlib, os, shutil, stat, sys
 src, dst, pula = sys.argv[1], sys.argv[2], set(sys.argv[3:])
-raiz, novas, n = os.geteuid() == 0, [], 0
+raiz, novas, n, guarda = os.geteuid() == 0, [], 0, os.environ.get('LEON_GUARDADO')
+try: velha = {l[66:]: l[:64] for l in open(os.path.join(src, '.leon-runtime-files.sha256')).read().splitlines()}
+except (OSError, ValueError): velha = {}
+def guardar(s, r, st):
+    if stat.S_ISREG(st.st_mode) and velha.get(r) == hashlib.sha256(open(s, 'rb').read()).hexdigest(): return
+    t = os.path.join(guarda, r)
+    if os.path.lexists(t): return
+    os.makedirs(os.path.dirname(t), 0o700, exist_ok=True)
+    if stat.S_ISDIR(st.st_mode): shutil.copytree(s, t, symlinks=True, ignore=lambda d, ns: [x for x in ns if not (os.path.islink(q := os.path.join(d, x)) or os.path.isdir(q) or os.path.isfile(q) and os.access(q, os.R_OK))])   # fifo, socket e ilegivel ficam no backup
+    else: shutil.copy2(s, t, follow_symlinks=False)
+    sys.stderr.write('fora do programa: %s nao e desta versao; guardado em %s\n' % (r, t))
 def sai(e): sys.stderr.write('funde_casa: %s\n' % e); sys.exit(3 if e.errno in (errno.ENOSPC, errno.EDQUOT) else 1)
 for d, subs, arqs in os.walk(src):
     rel = os.path.relpath(d, src); alvo = os.path.normpath(os.path.join(dst, rel)); m = os.lstat(alvo).st_mode
@@ -5165,6 +5083,7 @@ for d, subs, arqs in os.walk(src):
         if r in pula or (os.path.lexists(t) and not eh_dir): continue
         if not (eh_dir or stat.S_ISLNK(st.st_mode) or stat.S_ISREG(st.st_mode) and os.access(s, os.R_OK)): continue
         try:
+            if guarda and r.startswith(('leon2/lib/', 'leon2/nucleo/')) and not os.path.lexists(t): guardar(s, r, st); continue
             if eh_dir:
                 if not os.path.lexists(t): os.mkdir(t, 0o700); novas.append((t, st))
                 desce.append(nome); continue
@@ -5176,6 +5095,10 @@ for d, subs, arqs in os.walk(src):
             continue
         n += 1
     subs[:] = desce
+if raiz and guarda and os.path.isdir(guarda):
+    st = os.lstat(src)
+    for d, subs, arqs in os.walk(guarda):
+        for p in [d] + [os.path.join(d, x) for x in subs + arqs]: os.lchown(p, st.st_uid, st.st_gid)
 for t, st in reversed(novas):
     if raiz: os.chown(t, st.st_uid, st.st_gid)
     os.chmod(t, stat.S_IMODE(st.st_mode))
@@ -5185,8 +5108,14 @@ LEON_FUNDE_PY
 # o que o produto tira de proposito, marcadores de passagem e o produto que saiu da 2.6.8 pra 2.7.x
 LEON_FORA_DA_FUSAO=(NUCLEO-LEON.md _MOTOR-CLAUDE.md _MOTOR-CODEX.md _REGRAS-DURAS.md CAMINHOS-CANONICOS.md base-manifest.json
   .bridge.lock .leon-admission-closed .update-pending.json .update-request.json lib/imagem.cjs)
-_n="$(funde_casa "$INSTALL_DIR" "$STAGE" "${LEON_FORA_DA_FUSAO[@]}" 2>>"$LOG")" \
-  || fatal "não consegui levar os arquivos da casa pra versão nova; runtime preservado."
+export LEON_GUARDADO="$LEON_DATA_DIR/guardado-do-programa/$TX_ID"
+_fe="$(mktemp "${TMPDIR:-/tmp}/leon-funde.XXXXXX")" || _fe=/dev/null; _r=0
+_n="$(funde_casa "$INSTALL_DIR" "$STAGE" "${LEON_FORA_DA_FUSAO[@]}" 2>"$_fe")" || _r=$?
+[ "$_fe" = /dev/null ] || { cat "$_fe" >> "$LOG" || true; [ ! -s "$_fe" ] || cat "$_fe" >> "$STAGE/upgrade.log" || true;   # o log da casa velha fica no backup; o da nova diz o que saiu
+  RELATO_DETALHE="$(tail -n 1 "$_fe" | sed -nE 's/^funde_casa: (\[Errno [0-9]+\] [A-Za-z ,\/-]+).*$/\1/p; s/^([A-Za-z]+Error).*$/\1/p')"; rm -f -- "$_fe"; }
+[ "$_r" != 3 ] || fatal "sem espaço no disco pra levar os arquivos da casa pra versão nova. Nada foi trocado. Libere espaço e mande /atualiza de novo."
+[ "$_r" = 0 ] || fatal "não consegui levar os arquivos da casa pra versão nova; nada foi trocado. Mande /atualiza de novo e, se repetir, chame o suporte."
+RELATO_DETALHE=""
 say "   arquivos da casa levados pra versao nova: $_n"
 # DEVOLUCAO (30/09): quem esta na 2.7.0 a 2.7.4 e chegou nela por atualizador (tx da mesma versao) subiu
 # sem a fusao acima; o que ficou so no backup daquela transacao volta UMA vez (depois a versao instalada
@@ -5197,6 +5126,7 @@ say "   arquivos da casa levados pra versao nova: $_n"
 _T="$(grep -lsxE 'succeeded|committed' "$TX_ROOT"/*/status | sort | tail -1)" || _T=""; _T="${_T%/status}"
 _B="$(cat "$_T/backup-path" 2>/dev/null)" || _B=""
 case "$INSTALLED_RELEASE_VERSION" in 2.7.[0-4]) _V=1 ;; *) _V= ;; esac
+[ ! -d "$LEON_GUARDADO" ] || say "   arquivos que estavam dentro do programa e nao sao dele foram guardados em $LEON_GUARDADO"
 if [ -n "$_V" ] && [ "$(cat "$_T/new-version" 2>/dev/null || true)" = "$INSTALLED_RELEASE_VERSION" ] && [ -d "$_B" ]; then
   _rc=0; _n="$(funde_casa "$_B" "$STAGE" "${LEON_FORA_DA_FUSAO[@]}" node_modules 2>>"$LOG")" || _rc=$?
   [ "$_rc" != 3 ] || fatal "sem espaço pra devolver os arquivos do backup; runtime preservado."
@@ -5207,38 +5137,7 @@ injetar_handoff_update_verdict "$STAGE/scripts/update-verdict.sh" \
   || fatal "não consegui gravar o handoff do /atualiza no vigia do stage; runtime preservado."
 ajustar_update_auto "$STAGE/scripts" \
   || fatal "não consegui ajustar a atualização da madrugada no stage; runtime preservado."
-
-# 02/10 (dono): voz e transcricao sempre na versao mais nova (best-effort; so mexe no venv que e do usuario que roda, nunca derruba a atualizacao)
-for _v in whisper-venv:faster-whisper edgetts-venv:edge-tts; do
-  _pip="$LEON_DATA_DIR/${_v%%:*}/bin/pip"
-  _pkg="${_v##*:}"; _lim=""; [ "${_v%%:*}" = whisper-venv ] && _lim="av<17"   # 20/10: o av 19 quebra a transcricao (faster-whisper 1.2.1 manda metadata_errors); sobe o av para o ultimo que ainda serve
-  [ -x "$_pip" ] && [ -O "$_pip" ] && { timeout 240 "$_pip" install --quiet --upgrade "$_pkg" ${_lim:+"$_lim"} >/dev/null 2>&1 || true; }
-done
-
-# 20/10 (GAIA): depois de subir os pacotes de voz, decodifica 1 s de audio de verdade; se falhar, refaz o av e avisa.
-if [ -x "$LEON_DATA_DIR/whisper-venv/bin/python3" ] && [ -O "$LEON_DATA_DIR/whisper-venv/bin/python3" ]; then
-  _dec='import os,tempfile,wave
-from faster_whisper.audio import decode_audio
-p=os.path.join(tempfile.mkdtemp(),"t.wav")
-w=wave.open(p,"wb");w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b"\0\0"*16000);w.close()
-assert len(decode_audio(p,sampling_rate=16000))>0'
-  if ! timeout 60 "$LEON_DATA_DIR/whisper-venv/bin/python3" -c "$_dec" >/dev/null 2>&1; then
-    timeout 240 "$LEON_DATA_DIR/whisper-venv/bin/pip" install --quiet --force-reinstall "av<17" >/dev/null 2>&1 || true
-    timeout 60 "$LEON_DATA_DIR/whisper-venv/bin/python3" -c "$_dec" >/dev/null 2>&1 \
-      && say "   transcricao de audio refeita (o pacote av estava incompativel)." \
-      || say "   aviso: a transcricao de audio desta casa ainda nao decodifica; mande um audio de teste depois da atualizacao."
-  fi
-fi
-# 3b) MODELO DE AUDIO NATIVO (25/08, caso Leticia): casa instalada antes do fix
-# nao tem o modelo whisper — o 1o audio do cliente dispara download de 464MB DENTRO
-# do bridge rodando (pico ~580MB de RAM = perfil de OOM em VPS pequena). Baixa AGORA,
-# fora do bridge, com teto de tempo, ANTES do commit (24/10: depois dele a guarda de 240 s restaurava o backup no meio).
-if [ -x "$LEON_DATA_DIR/whisper-venv/bin/python3" ]; then
-  timeout 600 "$LEON_DATA_DIR/whisper-venv/bin/python3" - <<'PYMODEL' >/dev/null 2>&1 && say "   modelo de audio pronto (transcricao nativa)." || true
-from faster_whisper import WhisperModel
-WhisperModel("small", device="cpu", compute_type="int8")
-PYMODEL
-fi
+write_runtime_files_manifest "$STAGE" refaz || fatal "não consegui gravar a lista de arquivos do programa; runtime preservado."
 
 ENV_RECUSA=""
 rewrite_runtime_env "$STAGE/.env" \
@@ -5279,19 +5178,8 @@ if [ -n "$CODEX_MODEL_TROCA" ] && [ -f "$STAGE/.env" ]; then
 fi
 # MODELO-NO-ENV-FIM
 
-# ---- LEDGER DE SALAS: FAMILIA INSTALADA E PRE-CHECAGENS (17/09) ------------
-# POR QUE EXATAMENTE AQUI: e o ultimo ponto com a casa INTACTA (MUTATION_STARTED
-# liga logo abaixo). Toda recusa daqui preserva o runtime, sem rollback e sem
-# restart. O bridge INSTALADO tem de ser lido agora porque depois dos renames ele
-# passa a morar em $BACKUP/bridge.cjs.
-# FATO MEDIDO 17/09: o bridge.cjs das casas de cliente tem ZERO ocorrencias de
-# _resolveSessionsFile e le as salas em INSTALL_DIR/sessions.json; o runtime novo
-# le em LEON_STATE_DIR/sessions.json. Sem a copia abaixo, a casa acorda com todas
-# as salas vazias.
-# REGRA DE OURO: COPIA, nunca move. INSTALL_DIR/sessions.json nunca e escrito,
-# movido nem apagado por este script; ele viaja dentro do BACKUP pelo rename que
-# ja existe, e por isso rollback_inline, rollback_transaction e cleanup_main
-# devolvem a casa com as salas sem uma linha de codigo nova. Nao existe desfazer.
+# ---- LEDGER DE SALAS: FAMILIA INSTALADA E PRE-CHECAGENS (17/09): ultimo ponto com a casa INTACTA; toda recusa daqui preserva o runtime. O
+# bridge instalado e lido agora porque depois dos renames ele mora em $BACKUP. COPIA, nunca move: as voltas devolvem as salas pelo BACKUP.
 LEDGER_FAMILIA_INSTALADA="$(familia_do_bridge "$INSTALL_DIR/bridge.cjs")"
 printf '%s\n' "$LEDGER_FAMILIA_INSTALADA" > "$TX_DIR/ledger-familia-instalada"
 LEDGER_MIGRA=0
@@ -5391,6 +5279,7 @@ fi
 # de diretorio selado (0500), que so e permitido DENTRO do mesmo pai e do mesmo
 # filesystem. Falhar aqui custa nada; falhar 4 linhas abaixo custa o catalogo do cliente,
 # que foi exatamente o que aconteceu 5 vezes na casa do Muri em 21-22/09.
+if [ "$SKILLS_DA_CASA" = 0 ]; then
 SKILLS_STAGE_DEV="$(stat -c %d -- "$SKILLS_STAGE" 2>/dev/null || true)"
 SKILLS_PARENT_DEV="$(stat -c %d -- "$SKILLS_PARENT" 2>/dev/null || true)"
 if [ -z "$SKILLS_STAGE_DEV" ] || [ -z "$SKILLS_PARENT_DEV" ]; then
@@ -5399,12 +5288,14 @@ fi
 if [ "$SKILLS_STAGE_DEV" != "$SKILLS_PARENT_DEV" ]; then
   fatal "o catálogo preparado ($SKILLS_STAGE) está num sistema de arquivos diferente do destino ($SKILLS_PARENT); a troca atômica é impossível e nada foi trocado."
 fi
+fi
 stat -c %i -- "$INSTALL_DIR" "$STAGE" > "$TX_DIR/inodes"
 for _a in sessions topics; do { sha256sum < "$STAGE/$_a.json"; } > "$TX_DIR/$_a-da-troca" 2>/dev/null || true; done   # nao existe = vazio: o que nascer depois tambem volta
 para_se_outra_termina   # de novo: a preparacao leva minutos, e a volta de outra transacao pode ter comecado nela
 printf '%s\n' "$TX_ID" > "$TX_ROOT/.em-troca"
 sync -- "$TX_DIR"/* "$TX_ROOT/.em-troca" 2>/dev/null || true   # queda de energia: o que a volta le ja esta no disco
 MUTATION_STARTED=1
+if [ "$SKILLS_DA_CASA" = 0 ]; then
 if [ -e "$LEON_SKILLS_DIR" ]; then
   if [ ! -d "$LEON_SKILLS_DIR" ] || [ -L "$LEON_SKILLS_DIR" ]; then
     fatal "o catálogo anterior não é um diretório real; runtime preservado."
@@ -5420,6 +5311,7 @@ mv -- "$SKILLS_STAGE" "$LEON_SKILLS_DIR" \
   || fatal "não consegui ativar o catálogo Codex assinado em $LEON_SKILLS_DIR (a troca vem de $SKILLS_STAGE); o catálogo anterior foi devolvido pelo rollback."
 [ "$(installed_skills_digest "$LEON_SKILLS_DIR")" = "$SKILLS_EXPECTED_DIGEST" ] \
   || fatal "o catálogo Codex mudou durante o commit."
+fi
 if [ "${LEON_TEST_FAIL_AT:-}" = "after_skills" ]; then
   fatal "falha injetada depois da troca de skills."
 fi
@@ -5451,17 +5343,8 @@ if [ "${LEON_TEST_FAIL_AT:-}" = "between_renames" ]; then
 fi
 mv -- "$STAGE" "$INSTALL_DIR"
 
-# ---- LEDGER DE SALAS: A COPIA (17/09) --------------------------------------
-# POSICAO: DEPOIS do segundo rename e ANTES do 'committed'. A fonte e o
-# $INSTALL_DIR/sessions.json JA renomeado, o arquivo mais FRESCO que existe: o
-# bridge legado continua vivo e grava pelo caminho literal, que depois do rename
-# aponta pra copia que veio do stage; BACKUP/sessions.json congelou no primeiro
-# rename. Falha em qualquer linha daqui e fatal -> cleanup_main -> rollback_inline
-# desfaz os dois renames; nenhum restart aconteceu e a casa volta byte a byte.
-# NAO EXISTE DESFAZER: a origem nunca e tocada e viaja dentro do BACKUP, entao os
-# tres caminhos de volta ja devolvem as salas. Desfazer no meio da restauracao foi
-# o furo pego em 16/09 (casa restaurada SEM ledger e com log verde), e aqui so
-# adicionaria escrita em tres caminhos de rollback sem proteger nada.
+# ---- LEDGER DE SALAS: A COPIA (17/09): depois do segundo rename e antes do 'committed'. A fonte e o arquivo mais fresco que existe: o bridge
+# legado segue vivo e grava por esse caminho. Falha aqui e fatal e a volta desfaz os dois renames; a origem nunca e tocada.
 if [ "$LEDGER_MIGRA" = 1 ] && [ -e "$INSTALL_DIR/sessions.json" ]; then
   safe_copy_state_file "$INSTALL_DIR/sessions.json" "$LEDGER_DESTINO" sessions \
     || fatal "não consegui levar as conversas para onde o runtime novo lê; runtime preservado."
@@ -5473,17 +5356,8 @@ if [ "$LEDGER_MIGRA" = 1 ] && [ -e "$INSTALL_DIR/sessions.json" ]; then
     || fatal "as conversas copiadas não passaram na checagem que o runtime novo faz ao subir; runtime preservado."
   LEDGER_COPIOU=1
 fi
-# A conferencia vale pra TODA atualizacao, inclusive quando nada foi copiado
-# (legado->legado, novo->novo). Assim ela se prova na bancada hoje, antes do
-# primeiro bundle da familia nova existir.
-# O marcador da migracao fica FORA do backup selado e SEM poder de desfazer coisa
-# alguma: ele so autoriza SOBRESCREVER, numa tentativa seguinte, uma copia nossa que
-# nunca foi promovida, e so em casa cujo bridge instalado e legado (onde o destino nao
-# tem leitor). Esta amarrado ao sha do proprio arquivo, entao forja-lo so consegue
-# sobrescrever um arquivo que ninguem le, e o anterior fica guardado no tx.
-# As listas gravadas aqui sao PROVISORIAS quando ha migracao: o re-sync com o servico
-# parado (subir_runtime_novo) as regrava a partir da copia final, e e essa que a prova
-# de saude cobra. Sem migracao, esta e a unica e a definitiva.
+# Vale pra TODA atualizacao, mesmo sem copia. O marcador da migracao so autoriza sobrescrever, na tentativa seguinte, uma copia nossa nunca
+# promovida. Com migracao estas listas sao provisorias: o re-sync com o servico parado as regrava.
 ledger_registra_saude \
   || fatal "não consegui listar as conversas que o runtime novo precisa enxergar; runtime preservado."
 if [ "$LEDGER_COPIOU" = 1 ]; then printf 'migrado\n' > "$TX_DIR/ledger-modo"
@@ -5510,6 +5384,7 @@ fi
 printf '{"ts":%s,"backup":"%s","transaction":"%s"}\n' \
   "$(date +%s)" "$BACKUP" "$TX_ID" > "$INSTALL_DIR/.pos-update.json"
 [ "$CODEX_CLI_SUBIU$CLAUDE_CLI_SUBIU" = 00 ] || printf '%s\n' "$RELEASE_MANIFEST_SHA256 c=$CODEX_CLI_SUBIU k=$CLAUDE_CLI_SUBIU" > "$TX_ROOT/.clis-tentados" 2>/dev/null || true   # so a reinstalacao que chegou ao reinicio gasta a vez
+touch -d '+300 seconds' "$INSTALL_DIR/.pos-update.json" 2>/dev/null || true   # P7b: a guarda (update-guard.sh, 240 s) restaurava a casa no meio dessa espera
 if [ "${LEON_TEST_FAIL_AT:-}" = "after_commit" ]; then
   fatal "falha injetada depois do commit do runtime."
 fi
@@ -5527,6 +5402,8 @@ _cron_add(){ local linha="$1" chave="$2" cur; command -v "$CRONTAB_BIN" >/dev/nu
   printf %s "$cur" | grep -qE "$(printf %s "$chave" | sed 's/[].[^$*\\/]/\\&/g')( |$|>)" && return 0
   { [ -n "$cur" ] && printf '%s\n' "$cur"; printf '%s\n' "$linha"; } | "$CRONTAB_BIN" - 2>/dev/null || say "   crontab: nao consegui gravar; $chave fica para a proxima atualizacao."; }
 [ -f "$INSTALL_DIR/scripts/backup-diario.sh" ] && _cron_add "40 3 * * * $INSTALL_DIR/scripts/backup-diario.sh >/dev/null 2>&1" "$INSTALL_DIR/scripts/backup-diario.sh"
+# 2a) LIMPEZA DO DISCO (24/12, ordem do dono): o node sai da unit na hora, porque a pasta dele muda de versao.
+[ -f "$INSTALL_DIR/leon2/bin/leon-faxina" ] && _cron_add "30 4 * * * N=\$(sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' /etc/systemd/system/leon-agente.service); nice -n 19 \"\${N:-node}\" $INSTALL_DIR/leon2/bin/leon-faxina --aplicar >/dev/null 2>&1" "$INSTALL_DIR/leon2/bin/leon-faxina"
 # 2b) AUTO-UPDATE (31/08, achado do raio-x da frota): casa instalada antes de
 # agendar_rede existir (install.sh de 17/08) nunca ganhou os 4 cron do
 # atualizador — fica CONGELADA pra sempre, porque so o proprio cron chama

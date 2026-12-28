@@ -3,10 +3,10 @@
   "commit": "7e6499b8f93a965a025fe96ed670069df8e1d889",
   "publico": "/home/cloud/licenca-central/public",
   "scripts": {
-    "install-codex.sh": "064375ac0120d1d9fb0d5cd5311b94b5ff6f1e77ae2868fcd3b0cf6264542561",
-    "install-leon.sh": "cda8a713119cb95e392a94655bed741f38cd7d719e72db9ec98de6f02447bf89",
-    "update-pago-codex.sh": "abb6d79390ebea45147732158109d80033c4ff6a6de88ded78655d8162f57f2f",
-    "cura-atualizador.sh": "b190ee2cd1251c27735db056a541689ed1b08789a83233bd3f7da3cda368266d",
-    "leon.sh": "b92cd4e7dd1ab6624f190d55f7972df358ea75539abe12fbfe2707d394a790f8"
+    "install-codex.sh": "fdab998f5c4dab6383cd677433b4b4d0871f1e458f2b456b1f3a68d99b73a549",
+    "install-leon.sh": "1a0ad7a021f5215a90051600a622ce285d11b9c443ba8e5ae27c142b4da7f257",
+    "update-pago-codex.sh": "6eb272b816f5006c5ff24df79b8f0bc804abfd71df7d66f0c5d8b815cc417302",
+    "cura-atualizador.sh": "9491c3d0cee2dd44d65d8b41f6a6d683f38b58d5e3cae9910786d57e8d7f4621",
+    "leon.sh": "2112f06e0f1932fa2e91a0e2ad1f7664303ea3c5ef36e42c5cbf59bde05747e6"
   }
 }

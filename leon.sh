@@ -73,6 +73,7 @@ echo "Vou te perguntar 4 coisas e cuidar do resto. Leva alguns minutos."
 
 [ "$(id -u)" -eq 0 ] || morre "este comando roda como root. No Terminal do navegador da Hostinger você já entra como root: cole a linha lá."
 command -v curl >/dev/null 2>&1 || morre "o comando curl não existe nesta VPS (sistema fora do padrão)."
+command -v python3 >/dev/null 2>&1 || { export DEBIAN_FRONTEND=noninteractive; dpkg --configure -a; apt-get update -qq; apt-get install -y -qq -o DPkg::Lock::Timeout=300 python3; } >/dev/null 2>&1 </dev/null || morre "falta o python3 nesta VPS e não consegui instalar. Rode: apt-get install -y python3"
 
 # Sistema: o LEON foi testado em Ubuntu 22.04 e 24.04. Em outro sistema ele
 # TENTA assim mesmo, nunca barra na porta. Onde o gestor de pacotes é
@@ -100,7 +101,7 @@ done
 if [ -n "$ENV_ANTIGO" ]; then
   verde "Já existe um LEON instalado aqui. Vou usar os dados que já estão certos e só completar o que faltar."
 fi
-le_do_env() { [ -n "$ENV_ANTIGO" ] && sed -n "s/^$1=//p" "$ENV_ANTIGO" 2>/dev/null | head -1 | tr -d '"' ; }
+le_do_env() { [ -n "$ENV_ANTIGO" ] && sed -n "s/^$1=//p" "$ENV_ANTIGO" 2>/dev/null | tail -1 | tr -d '"' ; }
 
 # a chave da licenca no .env do cliente e LEON_LICENSE_EMAIL (medido em instalacao real)
 # COMANDO PRE-PREENCHIDO (24/08, lei do dono: "ele tem que responder perguntas no
@@ -115,6 +116,10 @@ TOKEN="$(le_do_env TELEGRAM_BOT_TOKEN)"; [ -n "$TOKEN" ] || TOKEN="$(le_do_env B
 GENDER="$(le_do_env AGENT_GENDER)"
 # ambiente vence o estado, MAS passa pela MESMA regua das perguntas: valor invalido
 # vira vazio e cai na pergunta normal (nunca entra lixo calado).
+# token guardado que o Telegram recusa (401 = revogado no BotFather) não é dado certo: pergunta de novo. Rede fora não conta.
+if [ -n "$TOKEN" ] && [ -z "$_ENV_TOKEN" ] && [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://api.telegram.org/bot$TOKEN/getMe" </dev/null 2>/dev/null)" = 401 ]; then TOKEN=""; amarelo "  o Telegram não aceitou esse token. Confira se copiou inteiro e tente de novo."; fi
+# e-mail guardado que a central não reconhece mais (compra antiga): pergunta o da compra nova. Casa instalada por código fica como está.
+case "$EMAIL" in ''|*@acessos.leon.invalid) ;; *) case "$(curl -sS -G --max-time 20 --data-urlencode "email=$EMAIL" "$CENTRAL/status" </dev/null 2>/dev/null)" in *'"ok":false'*|*'"ativo":false'*) EMAIL="" ;; esac ;; esac
 [ -n "$_ENV_EMAIL" ] && { printf '%s' "$_ENV_EMAIL" | LC_ALL=C grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' && EMAIL="$_ENV_EMAIL" || _ENV_EMAIL=""; }
 [ -n "$_ENV_NOME" ] && { printf '%s' "$_ENV_NOME" | LC_ALL=C grep -qE '^[^/\\<>|;&$`"'"'"'*?]{1,40}$' && NOME="$_ENV_NOME" || _ENV_NOME=""; }
 case "$_ENV_GENDER" in male|female) GENDER="$_ENV_GENDER" ;; *) _ENV_GENDER="" ;; esac
@@ -167,7 +172,7 @@ fi
 
 titulo "Motor de inteligência"
 echo "1 = Codex (assinatura do ChatGPT)   2 = Claude (assinatura da Anthropic)"
-case "$_ENV_ENGINE" in
+case "${_ENV_ENGINE:=$(le_do_env ENGINE_DEFAULT)}" in   # casa que já existe: o motor dela
   claude|codex) ENGINE="$_ENV_ENGINE"; verde "  já tenho: $ENGINE" ;;
   *)
     pergunta "Digite 1 ou 2" _M '^[12]$' "Digite só 1 ou 2." "1"
@@ -198,6 +203,7 @@ MCowBQYDK2VwAyEAzLQi1On9pdcj/g7Z8WxHxPeTijp0t3yhGnfoZfDzpXI=
 FP_INSTALADOR='eb70521f5e4dd9bb1cd11e6ceb0b2bddd65596558322908a2d04fd3dec5cbe08'
 command -v openssl >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 \
   || morre "faltam o openssl ou o sha256sum nesta VPS; sem eles não consigo conferir o instalador. Rode: apt-get install -y openssl coreutils"
+case "$(openssl pkeyutl -help 2>&1)" in *-rawin*) ;; *) morre "este sistema é antigo demais para o LEON (o openssl dele não confere a assinatura do instalador). No painel da hospedagem, reinstale a VPS com Ubuntu 24.04 e rode este mesmo comando." ;; esac
 LACRE="$(mktemp -d /tmp/leon-install.XXXXXX)" || morre "não consegui criar a pasta temporária em /tmp."
 trap 'rm -rf -- "$LACRE"' EXIT
 INSTALADOR="$LACRE/install-leon.sh"

@@ -1,31 +1,31 @@
 {
   "artifacts": {
     "base": {
-      "bytes": 89938,
+      "bytes": 90604,
       "file": "leon-base-curated.tar.gz",
       "licensed": true,
-      "sha256": "370a4615926c1c12ca96c87aa7aeeecb29b6d5bca10d16f7a27ae77e45b23a30",
+      "sha256": "38ffb480ffe569e73ae2dd7c7ba44e426f80fdcf6b651e9706cca4dfbda6e1cf",
       "url": "/download-codex"
     },
     "bundle": {
-      "bytes": 582061,
+      "bytes": 610575,
       "file": "leon-codex-appserver-v2.tar.gz",
       "licensed": false,
-      "sha256": "246e65f1e092861ff87ca57442a5bc88662b56ad0d478150b3b757ea5fe9ebc9",
+      "sha256": "3e97c226001dbe4aba6db27637af93986ac288bafb0066ad339ade7fc2fee6e7",
       "url": "/leon-codex-appserver-v2.tar.gz"
     },
     "skills": {
-      "bytes": 26608079,
+      "bytes": 27984343,
       "file": "leon-skills-codex-minimal.tar.gz",
       "licensed": false,
-      "sha256": "e7e6ac8cc099af2670a51a58b850b99ec6de3d531aa8232451c4d58e6ac17d76",
+      "sha256": "4f8adc0e6a1c7a0e1dc74928832cda9a9be006064f99b19aef561535b5a331fd",
       "url": "/leon-skills-codex-minimal.tar.gz"
     },
     "updater": {
-      "bytes": 324804,
+      "bytes": 322634,
       "file": "update-pago-codex.sh",
       "licensed": false,
-      "sha256": "abb6d79390ebea45147732158109d80033c4ff6a6de88ded78655d8162f57f2f",
+      "sha256": "6eb272b816f5006c5ff24df79b8f0bc804abfd71df7d66f0c5d8b815cc417302",
       "url": "/update-pago-codex.sh"
     }
   },
@@ -36,5 +36,5 @@
   "minVersion": "2.0.0",
   "nodeVersion": "22.22.0",
   "schema": 2,
-  "version": "2.7.30"
+  "version": "2.7.31"
 }
