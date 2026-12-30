@@ -2653,6 +2653,8 @@ write_service_unit() {
   # MemoryHigh estrangula TODO processo da unit enquanto o uso fica entre High e Max, e
   # com swap sem teto o fujao nunca chega ao Max: o LEON congelou 2 h sem OOM. Sem High,
   # com swap limitado e OOMPolicy=continue, o kernel mata so o fujao e a unit segue viva.
+  # PROGRAMA EM LEITURA (28/12, EXTRA-6: em tres casas o agente reescreveu o proprio programa): ReadOnlyPaths vale para os dois motores e nem
+  # chmod passa. So estes quatro caminhos; rede, disco e o resto da pasta seguem livres. O atualizador, a limpeza e o instalador rodam fora da unit.
   if [ "$engine" = codex ] || [ "$engine" = claude ]; then
     cat > "$output" <<EOF
 [Unit]
@@ -2677,6 +2679,7 @@ KillMode=control-group
 UMask=0077
 PrivateTmp=true
 ProtectSystem=full
+ReadOnlyPaths=-$install_dir/bridge.cjs -$install_dir/leon2/leon.cjs -$install_dir/leon2/lib -$install_dir/leon2/nucleo
 NoNewPrivileges=true
 RestrictSUIDSGID=true
 LockPersonality=true
@@ -2731,8 +2734,8 @@ injetar_handoff_update_verdict() {
   local vigia="$1" tmp
   [ -f "$vigia" ] || { echo "   (aviso) pacote sem scripts/update-verdict.sh; handoff do /atualiza nao instalado."; return 0; }
   # v2 (24/09, rodada 5): o bloco v1 exportava a linha crua do .env; o leon-base publicado ja traz
-  # o v1, entao o v1 e TROCADO pelo v2 (mesma posicao), nao so pulado.
-  if grep -q 'LEON-HANDOFF-UPDATE v2' "$vigia"; then
+  # o v1, entao o velho (v1, v2) e TROCADO pelo v3 (mesma posicao), nao so pulado.
+  if grep -q 'LEON-HANDOFF-UPDATE v3' "$vigia"; then
     echo "   handoff do /atualiza ja presente no vigia."
     return 0
   fi
@@ -2741,7 +2744,7 @@ injetar_handoff_update_verdict() {
 import os, re, sys
 src, dst = sys.argv[1:]
 text = open(src, encoding="utf-8").read()
-bloco = r'''# --- LEON-HANDOFF-UPDATE v2 (gravado pelo instalador) ------------------
+bloco = r'''# --- LEON-HANDOFF-UPDATE v3 (gravado pelo instalador) ------------------
 # O bridge roda numa unit com NoNewPrivileges (setuid/setgid nao valem la
 # dentro), entao ele nao dispara o update-pago.sh: grava so o PEDIDO em
 # .update-request.json e este vigia, que roda no cron do usuario FORA da
@@ -2760,7 +2763,7 @@ if [ -f "$PEDIDO_UPDATE" ]; then
   elif [ ! -f "$BRIDGE_DIR/update-pago.sh" ]; then
     rm -f "$PEDIDO_UPDATE"
     anota_pedido "pedido de update sem update-pago.sh no runtime, descartado"
-  elif [ -z "$(pgrep -u "$(id -u)" -f "update-pago.sh" 2>/dev/null)" ]; then
+  elif [ -z "$(pgrep -u "$(id -u)" -f '^([^ ]*/)?(ba)?sh ([^ ]*/)?update-pago[.]sh( |$)' 2>/dev/null)" ]; then   # so o proprio: o Claude aberto leva esse nome na lista de protegidos
     CHAT_PEDIDO="$(campo_pedido chatId)"
     THREAD_PEDIDO="$(campo_pedido threadId)"
     [ "$THREAD_PEDIDO" = "null" ] && THREAD_PEDIDO=""
@@ -2786,7 +2789,7 @@ TX_DO_LEON="${TX_DO_LEON:-$HOME/.leon}/update-transactions"
 if [ -d "$TX_DO_LEON" ] && [ -n "$(find "$RECIBO" -mmin -30 2>/dev/null)" ] && ! flock -n "$TX_DO_LEON" true 2>/dev/null; then exit 0; fi
 # --- fim LEON-HANDOFF-UPDATE ------------------------------------------------
 '''
-velho = re.compile(r'^# --- LEON-HANDOFF-UPDATE v1 .*?^# --- fim LEON-HANDOFF-UPDATE -*\n', re.M | re.S)
+velho = re.compile(r'^# --- LEON-HANDOFF-UPDATE v[12] .*?^# --- fim LEON-HANDOFF-UPDATE -*\n', re.M | re.S)
 anchor = re.compile(r'^\[ -f "\$RECIBO" \] \|\| exit 0.*$', re.M)
 m = anchor.search(text)
 if velho.search(text):

@@ -4,8 +4,8 @@
   "publico": "/home/cloud/licenca-central/public",
   "scripts": {
     "install-codex.sh": "fdab998f5c4dab6383cd677433b4b4d0871f1e458f2b456b1f3a68d99b73a549",
-    "install-leon.sh": "1a0ad7a021f5215a90051600a622ce285d11b9c443ba8e5ae27c142b4da7f257",
-    "update-pago-codex.sh": "6eb272b816f5006c5ff24df79b8f0bc804abfd71df7d66f0c5d8b815cc417302",
+    "install-leon.sh": "17256376ee96ed5b27d3f1819fb88d070da9a89789b09f3b0f68d422e789acd0",
+    "update-pago-codex.sh": "2db924e44b1fa7872d39006a29af96fd4f5f59a9824db2df5322d0e4c07852a0",
     "cura-atualizador.sh": "9491c3d0cee2dd44d65d8b41f6a6d683f38b58d5e3cae9910786d57e8d7f4621",
     "leon.sh": "2112f06e0f1932fa2e91a0e2ad1f7664303ea3c5ef36e42c5cbf59bde05747e6"
   }

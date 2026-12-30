@@ -2632,8 +2632,8 @@ injetar_handoff_update_verdict() {
   local vigia="$1" tmp
   [ -f "$vigia" ] || return 0
   # v2 (24/09, rodada 5): o bloco v1 exportava a linha crua do .env; o leon-base publicado ja traz
-  # o v1, entao o v1 e TROCADO pelo v2 (mesma posicao), nao so pulado.
-  if grep -q 'LEON-HANDOFF-UPDATE v2' "$vigia"; then
+  # o v1, entao o velho (v1, v2) e TROCADO pelo v3 (mesma posicao), nao so pulado.
+  if grep -q 'LEON-HANDOFF-UPDATE v3' "$vigia"; then
     return 0
   fi
   tmp="$vigia.leon-new"
@@ -2641,7 +2641,7 @@ injetar_handoff_update_verdict() {
 import os, re, sys
 src, dst = sys.argv[1:]
 text = open(src, encoding="utf-8").read()
-bloco = r'''# --- LEON-HANDOFF-UPDATE v2 (gravado pelo instalador e pelo atualizador) ------------------
+bloco = r'''# --- LEON-HANDOFF-UPDATE v3 (gravado pelo instalador e pelo atualizador) ------------------
 # O bridge roda numa unit com NoNewPrivileges (setuid/setgid nao valem la
 # dentro), entao ele nao dispara o update-pago.sh: grava so o PEDIDO em
 # .update-request.json e este vigia, que roda no cron do usuario FORA da
@@ -2660,7 +2660,7 @@ if [ -f "$PEDIDO_UPDATE" ]; then
   elif [ ! -f "$BRIDGE_DIR/update-pago.sh" ]; then
     rm -f "$PEDIDO_UPDATE"
     anota_pedido "pedido de update sem update-pago.sh no runtime, descartado"
-  elif [ -z "$(pgrep -u "$(id -u)" -f "update-pago.sh" 2>/dev/null)" ]; then
+  elif [ -z "$(pgrep -u "$(id -u)" -f '^([^ ]*/)?(ba)?sh ([^ ]*/)?update-pago[.]sh( |$)' 2>/dev/null)" ]; then   # so o proprio: o Claude aberto leva esse nome na lista de protegidos
     CHAT_PEDIDO="$(campo_pedido chatId)"
     THREAD_PEDIDO="$(campo_pedido threadId)"
     [ "$THREAD_PEDIDO" = "null" ] && THREAD_PEDIDO=""
@@ -2686,7 +2686,7 @@ TX_DO_LEON="${TX_DO_LEON:-$HOME/.leon}/update-transactions"
 if [ -d "$TX_DO_LEON" ] && [ -n "$(find "$RECIBO" -mmin -30 2>/dev/null)" ] && ! flock -n "$TX_DO_LEON" true 2>/dev/null; then exit 0; fi
 # --- fim LEON-HANDOFF-UPDATE ------------------------------------------------
 '''
-velho = re.compile(r'^# --- LEON-HANDOFF-UPDATE v1 .*?^# --- fim LEON-HANDOFF-UPDATE -*\n', re.M | re.S)
+velho = re.compile(r'^# --- LEON-HANDOFF-UPDATE v[12] .*?^# --- fim LEON-HANDOFF-UPDATE -*\n', re.M | re.S)
 anchor = re.compile(r'^\[ -f "\$RECIBO" \] \|\| exit 0.*$', re.M)
 m = anchor.search(text)
 if velho.search(text):
@@ -3393,8 +3393,9 @@ health_smoke() {
       alive_ok=0
       i=0
       while [ "$i" -lt "$alive_wait" ]; do
-        # P7b: transcrevendo um audio pendente ele ainda nao le o Telegram: os 90 s contam do fim da transcricao, com teto de 480 (cabe nos 600 da trava)
-        [ "$i" -ge 390 ] || ! pgrep -P "$pid1" -f 'voice-handler.py transcribe' >/dev/null || alive_wait=$((i + 90))
+        # P7b: transcrevendo um audio pendente ele ainda nao le o Telegram: os 90 s contam do fim da transcricao, com teto de 480 (cabe nos 600 da trava).
+        # O marcador anda junto (so se ainda existe): a guarda nao pode desfazer a casa enquanto esta espera corre.
+        [ "$i" -ge 390 ] || ! pgrep -P "$pid1" -f 'voice-handler.py transcribe' >/dev/null || { alive_wait=$((i + 90)); touch -c -d '+300 seconds' "$live/.pos-update.json" 2>/dev/null || true; }
         alive_m="$(stat -c %Y "$live/.alive" 2>/dev/null || echo 0)"
         case "$alive_m" in ''|*[!0-9]*) alive_m=0 ;; esac
         if [ "$alive_m" -gt "$restart_at" ]; then alive_ok=1; break; fi
@@ -3670,6 +3671,7 @@ cura_troca_interrompida() {  # <tx>
     RELATO_SEM_VERSAO=1 report_diagnostico_from_tx "$tx" erro "atualizador morto no meio da troca e a pasta da casa ja e outra; nao desfiz nada"
     return 0
   fi
+  [ -e "$tx/.volta-avisada" ] || [ ! -s "$tx/boot" ] || [ "$(cat "$tx/boot")" = "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" ] || : 2>/dev/null > "$tx/queda" || true   # P7c: a maquina caiu; a versao nao tem culpa. So a primeira volta decide: reinicio depois dela nao absolve
   if [ -e "$tx/.volta-avisada" ]; then finalize_lock_acquire "$lock" || return 0   # a volta ja falhou uma vez: tenta de novo a cada 10 min
   else mkdir -p -- "$lock" && touch -- "$lock" || return 1; fi
   if rollback_transaction "$tx" "⚠️ A atualização caiu no meio. Voltei para a versão anterior e o LEON está no ar. Pode mandar /atualiza de novo."; then
@@ -3704,7 +3706,7 @@ limpa_releases_velhas() {  # <casa viva> <casa do backup>
 # Vai para a sala que pediu; a madrugada deixa o recado para as 9h, menos na casa sem o aviso-manha.sh.
 avisa_no_ar() {   # tx live thread chat
   local m v; v="$(cat "$1/new-version" 2>/dev/null || true)"; m="No ar${v:+, versão $v}. Nada se perdeu."
-  [ ! -d "$(dirname "$(dirname "$1")")/guardado-do-programa/$(basename "$1")" ] || m="$m Tirei de dentro do programa um ajuste feito nesta casa e guardei; se algo parou de funcionar, conte ao suporte."   # 28/12: Picanharia, Gaia e ByBloom
+  [ -z "$(find "$(dirname "$(dirname "$1")")/guardado-do-programa/$(basename "$1")" ! -type d -print -quit 2>/dev/null || true)" ] || m="$m Tirei de dentro do programa um ajuste feito nesta casa e guardei; se algo parou de funcionar, conte ao suporte."   # 28/12: Picanharia, Gaia e ByBloom
   if [ "$(cat "$1/report-auto" 2>/dev/null)" = 1 ] && [ -f "$2/scripts/aviso-manha.sh" ]; then printf '%s\n' "$m" > "$2/.aviso-manha.txt" 2>/dev/null || true; return 0; fi
   AVISO_SAIU=0; notify_from_runtime "$2" "$m" "$3" "$4"; [ "$AVISO_SAIU" != 1 ] || return 0
   sleep "${LEON_TEST_ESPERA_AVISO:-5}"; notify_from_runtime "$2" "$m"; [ "$AVISO_SAIU" != 1 ] || return 0   # sala que recusa: vai ao privado do dono
@@ -4347,9 +4349,11 @@ printf '%s\n' "${LEON_UPDATE_AUTO:+1}" > "$TX_DIR/report-auto" 2>/dev/null || tr
 # prev-version pro report honesto no rollback (o TX_DIR ja existe desde a preparacao).
 printf '%s\n' "$INSTALLED_RELEASE_VERSION" > "$TX_DIR/prev-version" 2>/dev/null || true
 # P7c: release (pelo manifesto, nao pelo numero) que ja voltou atras 2 vezes e nao entrou depois sai da madrugada; o /atualiza do dono tenta sempre.
+# Queda da maquina no meio da troca nao e reprovacao: a cura marca 'queda' quando a maquina ja e outra partida (boot), e essa volta nao conta.
 printf '%s\n' "$RELEASE_MANIFEST_SHA256" > "$TX_DIR/manifest-sha256" 2>/dev/null || true
+cat /proc/sys/kernel/random/boot_id > "$TX_DIR/boot" 2>/dev/null || true
 VOLTOU_ATRAS=0; for _t in "$TX_ROOT"/*/manifest-sha256; do
-  [ "$(cat "$_t" 2>/dev/null)" = "$RELEASE_MANIFEST_SHA256" ] && [ "$(cat "${_t%/*}/status" 2>/dev/null)" = rolled-back ] && VOLTOU_ATRAS=$((VOLTOU_ATRAS + 1)) || true
+  [ "$(cat "$_t" 2>/dev/null)" = "$RELEASE_MANIFEST_SHA256" ] && [ "$(cat "${_t%/*}/status" 2>/dev/null)" = rolled-back ] && [ ! -e "${_t%/*}/queda" ] && VOLTOU_ATRAS=$((VOLTOU_ATRAS + 1)) || true
 done
 if [ "$VOLTOU_ATRAS" -ge 2 ] && [ "$version" != "$INSTALLED_RELEASE_VERSION" ] && [ -n "${LEON_UPDATE_AUTO:-}" ] && [ -z "$CHAT_ARG" ]; then
   say "a versao $version ja voltou atras $VOLTOU_ATRAS vezes nesta casa; a madrugada espera a proxima versao"
@@ -5055,6 +5059,9 @@ fi
 # roda). Nao seguem symlink; socket e fifo ficam. Erro de escrita sai 1; sem espaco (ENOSPC) sai 3.
 # 28/12 (EXTRA-6): o que a casa tem a mais em leon2/lib e leon2/nucleo nao entra no programa novo: vai inteiro para LEON_GUARDADO, na
 # pasta de dados do dono, com uma linha no log. Peca que a versao velha trazia (na lista dela, com o mesmo sha) so fica no backup.
+# 2.7.32: arquivo NOSSO que a casa mudou (o sha nao e o da lista dela) tambem vai para la, porque o original volta por cima. So com a lista
+# inteira, da 2.7.31 em diante: a curta de antes podia ficar velha numa reinstalacao e acusar ajuste que ninguem fez. NOSSAS: pecas que o pacote
+# levou em leon2/lib da 2.7.0 a 2.7.8 e ficaram esquecidas nas casas; a lista daquelas versoes nao as cita.
 funde_casa() {  # funde_casa <origem> <stage> [caminho relativo que fica de fora...]: imprime quantos entraram
   "${PYTHON_BIN:-python3}" - "$@" <<'LEON_FUNDE_PY'
 import errno, hashlib, os, shutil, stat, sys
@@ -5062,13 +5069,21 @@ src, dst, pula = sys.argv[1], sys.argv[2], set(sys.argv[3:])
 raiz, novas, n, guarda = os.geteuid() == 0, [], 0, os.environ.get('LEON_GUARDADO')
 try: velha = {l[66:]: l[:64] for l in open(os.path.join(src, '.leon-runtime-files.sha256')).read().splitlines()}
 except (OSError, ValueError): velha = {}
+NOSSAS = ('2db9e52ad45f4cfe79166aa3907a9f42ab79a85849e0aad38509903dc0799b36', 'c1a64fcebb3018040359115e6d0c76554cf1ddfb7f46f26f0e13ce7b6795c166')
+def sha(p): return hashlib.sha256(open(p, 'rb').read()).hexdigest()
 def guardar(s, r, st):
-    if stat.S_ISREG(st.st_mode) and velha.get(r) == hashlib.sha256(open(s, 'rb').read()).hexdigest(): return
+    if stat.S_ISREG(st.st_mode) and sha(s) in (velha.get(r), *NOSSAS): return
     t = os.path.join(guarda, r)
     if os.path.lexists(t): return
     os.makedirs(os.path.dirname(t), 0o700, exist_ok=True)
-    if stat.S_ISDIR(st.st_mode): shutil.copytree(s, t, symlinks=True, ignore=lambda d, ns: [x for x in ns if not (os.path.islink(q := os.path.join(d, x)) or os.path.isdir(q) or os.path.isfile(q) and os.access(q, os.R_OK))])   # fifo, socket e ilegivel ficam no backup
-    else: shutil.copy2(s, t, follow_symlinks=False)
+    x = guarda + '.parcial'   # ao lado da guarda: so entra nela inteira, com o nome certo
+    try:
+        if stat.S_ISDIR(st.st_mode): shutil.copytree(s, x, symlinks=True, ignore=lambda d, ns: [x for x in ns if not (os.path.islink(q := os.path.join(d, x)) or os.path.isdir(q) or os.path.isfile(q) and os.access(q, os.R_OK))])   # fifo, socket e ilegivel ficam no backup
+        else: shutil.copy2(s, x, follow_symlinks=False)
+        os.rename(x, t)
+    except OSError:
+        shutil.rmtree(x, ignore_errors=True) if os.path.isdir(x) and not os.path.islink(x) else os.path.lexists(x) and os.unlink(x)
+        raise
     sys.stderr.write('fora do programa: %s nao e desta versao; guardado em %s\n' % (r, t))
 def sai(e): sys.stderr.write('funde_casa: %s\n' % e); sys.exit(3 if e.errno in (errno.ENOSPC, errno.EDQUOT) else 1)
 for d, subs, arqs in os.walk(src):
@@ -5080,7 +5095,13 @@ for d, subs, arqs in os.walk(src):
         try: st = os.lstat(s)
         except FileNotFoundError: continue
         eh_dir = stat.S_ISDIR(st.st_mode)
-        if r in pula or (os.path.lexists(t) and not eh_dir): continue
+        if r in pula: continue
+        if os.path.lexists(t) and not eh_dir:
+            try:
+                if guarda and r in velha and 'leon2/leon.cjs' in velha and stat.S_ISREG(st.st_mode) and os.access(s, os.R_OK) and not (os.path.isfile(t) and sha(s) == sha(t)): guardar(s, r, st)
+            except OSError as e:
+                if e.errno != errno.ENOENT or os.path.lexists(s): sai(e)   # so some calado o que ja nao existe
+            continue
         if not (eh_dir or stat.S_ISLNK(st.st_mode) or stat.S_ISREG(st.st_mode) and os.access(s, os.R_OK)): continue
         try:
             if guarda and r.startswith(('leon2/lib/', 'leon2/nucleo/')) and not os.path.lexists(t): guardar(s, r, st); continue
@@ -5091,7 +5112,7 @@ for d, subs, arqs in os.walk(src):
             if raiz: os.lchown(t, st.st_uid, st.st_gid)
         except OSError as e:
             if os.path.lexists(t) and not eh_dir: os.unlink(t)
-            if os.path.lexists(s): sai(e)
+            if e.errno != errno.ENOENT or os.path.lexists(s): sai(e)
             continue
         n += 1
     subs[:] = desce
@@ -5126,7 +5147,7 @@ say "   arquivos da casa levados pra versao nova: $_n"
 _T="$(grep -lsxE 'succeeded|committed' "$TX_ROOT"/*/status | sort | tail -1)" || _T=""; _T="${_T%/status}"
 _B="$(cat "$_T/backup-path" 2>/dev/null)" || _B=""
 case "$INSTALLED_RELEASE_VERSION" in 2.7.[0-4]) _V=1 ;; *) _V= ;; esac
-[ ! -d "$LEON_GUARDADO" ] || say "   arquivos que estavam dentro do programa e nao sao dele foram guardados em $LEON_GUARDADO"
+[ -z "$(find "$LEON_GUARDADO" ! -type d -print -quit 2>/dev/null || true)" ] || say "   arquivos que estavam dentro do programa e nao sao dele foram guardados em $LEON_GUARDADO"
 if [ -n "$_V" ] && [ "$(cat "$_T/new-version" 2>/dev/null || true)" = "$INSTALLED_RELEASE_VERSION" ] && [ -d "$_B" ]; then
   _rc=0; _n="$(funde_casa "$_B" "$STAGE" "${LEON_FORA_DA_FUSAO[@]}" node_modules 2>>"$LOG")" || _rc=$?
   [ "$_rc" != 3 ] || fatal "sem espaço pra devolver os arquivos do backup; runtime preservado."
