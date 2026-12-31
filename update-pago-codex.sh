@@ -3210,7 +3210,7 @@ insiste_depois_da_volta() {  # <tx> <casa> <topico> <chat>: um aviso quando sobe
   else aviso="⚠️ Tentei várias vezes e o serviço do LEON não subiu. Avise o suporte."; motivo="depois da volta, o servico nao subiu (tentativas: $n); parei de tentar"; fi
   rm -f -- "$1/partidas" || return 0   # disco so de leitura: sem isto o aviso sairia a cada minuto
   remove_finalize_cron "$1"
-  notify_from_runtime "$2" "$aviso" "$3" "$4"
+  AVISO_SAIU=0; notify_from_runtime "$2" "$aviso" "$3" "$4"; [ "$AVISO_SAIU" != 1 ] || [ -e "$2/.update-request.json" ] || rm -f -- "$2/.update-pending.json" 2>/dev/null || true
   report_diagnostico_from_tx "$1" erro "$motivo"
 }
 
@@ -3240,8 +3240,8 @@ rollback_transaction() {  # <tx> [frase ao dono quando a casa volta ao ar]
   if [ "$VOLTA_DE_PE" = 1 ]; then aviso="${2:-⚠️ A versão nova não passou no teste depois do reinício. Restaurei a versão anterior e o LEON voltou ao ar.}"
   elif [ ! -e "$tx/partidas" ]; then aviso="⚠️ A atualização não terminou. Voltei para a versão anterior, mas o serviço do LEON não subiu. Avise o suporte."
   else aviso="⚠️ A atualização não terminou. Voltei para a versão anterior, mas o serviço do LEON ainda não subiu. Vou tentar de novo a cada minuto, por até uma hora, e te aviso."; fi
-  notify_from_runtime "$live" "$aviso" "$thread" "$chat"
-  rm -f -- "$live/.update-pending.json"   # o dono ja sabe: o vigia nao precisa dizer que ela "nao chegou a acontecer"
+  AVISO_SAIU=0; notify_from_runtime "$live" "$aviso" "$thread" "$chat"
+  [ "$AVISO_SAIU" != 1 ] || rm -f -- "$live/.update-pending.json" 2>/dev/null || true   # sem o aviso, o vigia fala
 }
 
 # Antes do restart o processo antigo ainda esta atendendo. Esse rollback nao
@@ -4035,16 +4035,17 @@ command -v "$CRONTAB_BIN" >/dev/null 2>&1 \
 le_crontab_ou_para() {
   le_crontab || fatal "não consegui ler as tarefas agendadas (crontab) desta casa, então não troquei nada. Mande /atualiza de novo daqui a pouco."
 }
-# 2.7.30: sem flock nao ha trava, e sem trava duas trocas partem a casa: recusa aqui, com ela intacta. Troca pendente termina antes de a
-# casa ser lida, pelo finalizador dela, no cron. Passada uma hora ele nao vem mais (cron parado): a versao dela ja esta no lugar, entao ela
-# sai da fila sem ser desfeita. Rodar o finalizador daqui nao serve: numa volta ele para o servico, e nos junto.
+# 2.7.30: sem flock nao ha trava, e sem trava duas trocas partem a casa: recusa aqui, com ela intacta. Troca pendente termina antes, pelo
+# finalizador dela, no cron. Com a trava na mao e passada uma hora, ele nao vem mais: ela sai da fila sem ser desfeita (a versao ja esta no
+# lugar). Rodar o finalizador daqui nao serve: numa volta ele para o servico, e nos junto.
 _r=0; flock -n "$INSTALL_DIR" true 2>/dev/null || _r=$?
 [ "$_r" -le 1 ] || fatal "Falta uma peça do sistema nesta máquina, então não troquei nada. Rode no terminal da VPS: sudo apt-get install --reinstall util-linux"
-le_crontab_ou_para
 outra_termina() {   # funcao, e nao variavel: a central recebe a linha do fatal, com o texto
   RECIBO_DE_OUTRA=1
   fatal "outra atualização desta casa ainda está terminando, então não troquei nada. Pode levar até uma hora; depois, mande /atualiza de novo."
 }
+[ ! -r "$TX_ROOT" ] || trava_da_casa "$TX_ROOT" || outra_termina   # antes de ler a fila: quem perde a disputa nao altera nada
+le_crontab_ou_para
 for _t in $(trocas_pendentes "$TX_ROOT"); do
   _ti="$(( $(date +%s) - $(stat -c %Y -- "$_t/status") ))"
   [ "${_ti#-}" -ge 3600 ] || outra_termina
@@ -4214,7 +4215,6 @@ mkdir -p -- "$TX_ROOT" "$CODEX_HOME_DIR" "$LEON_TMPDIR" "$LEON_WORK_AREA" \
 ensure_skills_personal_dir || fatal "nao consegui preparar a pasta de skills pessoais."
 chmod 0700 "$LEON_DATA_DIR" "$TX_ROOT" "$CODEX_HOME_DIR" 2>/dev/null || true
 validate_runtime_roots 1 || fatal "os caminhos de dados mudaram durante a preparação; runtime preservado."
-# 2.7.30: a casa e de um por vez, daqui ate o fim, e ninguem entra com troca pendente.
 trava_da_casa "$TX_ROOT" && [ -z "$(trocas_pendentes "$TX_ROOT")" ] || outra_termina
 # 22/09: varre restos de rodadas mortas ANTES de começar. Roda nos dois lugares porque o
 # .env pode mandar o catálogo pra fora do LEON_DATA_DIR, e o histórico do cliente tem

@@ -8,24 +8,24 @@
       "url": "/download-codex"
     },
     "bundle": {
-      "bytes": 610726,
+      "bytes": 611548,
       "file": "leon-codex-appserver-v2.tar.gz",
       "licensed": false,
-      "sha256": "adb4f17de2fa838e67b35c0d92217669627f598449227ac22bd3e87e4b7f9304",
+      "sha256": "7875213ea35d55fbc4a6adb4d52a3639d9aeb854e6cc713ddb83ca2c8f711996",
       "url": "/leon-codex-appserver-v2.tar.gz"
     },
     "skills": {
-      "bytes": 27984343,
+      "bytes": 32198098,
       "file": "leon-skills-codex-minimal.tar.gz",
       "licensed": false,
-      "sha256": "4f8adc0e6a1c7a0e1dc74928832cda9a9be006064f99b19aef561535b5a331fd",
+      "sha256": "12558f19ca7e194efcc5ba393761e1ad481ac74f36a48bcc13d4a75e3b838193",
       "url": "/leon-skills-codex-minimal.tar.gz"
     },
     "updater": {
-      "bytes": 324866,
+      "bytes": 325028,
       "file": "update-pago-codex.sh",
       "licensed": false,
-      "sha256": "2db924e44b1fa7872d39006a29af96fd4f5f59a9824db2df5322d0e4c07852a0",
+      "sha256": "a90b052ba421b83f612cffbb0283eb4df71e2858e6bedd7d03ba3b4882aec3f3",
       "url": "/update-pago-codex.sh"
     }
   },
@@ -36,5 +36,5 @@
   "minVersion": "2.0.0",
   "nodeVersion": "22.22.0",
   "schema": 2,
-  "version": "2.7.32"
+  "version": "2.7.33"
 }

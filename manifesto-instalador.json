@@ -5,7 +5,7 @@
   "scripts": {
     "install-codex.sh": "fdab998f5c4dab6383cd677433b4b4d0871f1e458f2b456b1f3a68d99b73a549",
     "install-leon.sh": "17256376ee96ed5b27d3f1819fb88d070da9a89789b09f3b0f68d422e789acd0",
-    "update-pago-codex.sh": "2db924e44b1fa7872d39006a29af96fd4f5f59a9824db2df5322d0e4c07852a0",
+    "update-pago-codex.sh": "a90b052ba421b83f612cffbb0283eb4df71e2858e6bedd7d03ba3b4882aec3f3",
     "cura-atualizador.sh": "9491c3d0cee2dd44d65d8b41f6a6d683f38b58d5e3cae9910786d57e8d7f4621",
     "leon.sh": "2112f06e0f1932fa2e91a0e2ad1f7664303ea3c5ef36e42c5cbf59bde05747e6"
   }
